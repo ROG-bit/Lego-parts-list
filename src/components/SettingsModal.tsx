@@ -1,0 +1,239 @@
+import { useId, useState, type FormEvent } from 'react';
+import { Check, Copy, Eye, EyeOff } from 'lucide-react';
+import type { AppSettings } from '../types/lego';
+import { ModalDialog } from './ModalDialog';
+
+interface SettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+  settings: AppSettings;
+  onSave: (next: AppSettings) => void;
+}
+
+const APPS_SCRIPT_SNIPPET = `// Full 2-tab LEGO_Inventory_DB script (Sets + Inventory)
+// Also saved in your repo at: scripts/google-apps-script/Code.gs
+const SETS_SHEET = 'Sets';
+const INVENTORY_SHEET = 'Inventory';
+const SETS_HEADERS = ['Set_Num','Set_Name','Set_Img_URL','Total_Parts','Found_Parts','Status','Last_Updated'];
+const INVENTORY_HEADERS = ['Record_ID','Set_Num','Part_Num','Part_Name','Color_Name','Color_Hex','Part_Img_URL','Qty_Required','Qty_Found','Is_Complete'];
+
+function getOrCreateSheet_(name, headers) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sheet.getLastRow() === 0) { sheet.appendRow(headers); sheet.setFrozenRows(1); }
+  return sheet;
+}
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+function doGet(e) {
+  const setId = (e && e.parameter && e.parameter.setId) || '';
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sSheet = ss.getSheetByName(SETS_SHEET);
+  const iSheet = ss.getSheetByName(INVENTORY_SHEET);
+  const sets = [], inventory = [];
+  if (sSheet && sSheet.getLastRow() > 1) {
+    sSheet.getDataRange().getValues().slice(1).forEach(function(r) {
+      if (!setId || String(r[0]) === String(setId)) {
+        sets.push({ Set_Num: String(r[0]), Set_Name: String(r[1]), Set_Img_URL: String(r[2]||''), Total_Parts: Number(r[3]||0), Found_Parts: Number(r[4]||0), Status: String(r[5]||'in_progress'), Last_Updated: String(r[6]||'') });
+      }
+    });
+  }
+  if (iSheet && iSheet.getLastRow() > 1) {
+    iSheet.getDataRange().getValues().slice(1).forEach(function(r) {
+      if (!setId || String(r[1]) === String(setId)) {
+        inventory.push({ Record_ID: String(r[0]), Set_Num: String(r[1]), Part_Num: String(r[2]), Part_Name: String(r[3]), Color_Name: String(r[4]), Color_Hex: String(r[5]||'94A3B8'), Part_Img_URL: String(r[6]||''), Qty_Required: Number(r[7]||0), Qty_Found: Number(r[8]||0), Is_Complete: r[9] === true || String(r[9]).toUpperCase() === 'TRUE' });
+      }
+    });
+  }
+  return json_({ ok: true, sets: sets, inventory: inventory });
+}
+function doPost(e) {
+  const payload = JSON.parse(e.postData.contents);
+  const sSheet = getOrCreateSheet_(SETS_SHEET, SETS_HEADERS);
+  const iSheet = getOrCreateSheet_(INVENTORY_SHEET, INVENTORY_HEADERS);
+  if (payload.set && payload.set.Set_Num) {
+    const s = payload.set;
+    const vals = [s.Set_Num, s.Set_Name, s.Set_Img_URL||'', Number(s.Total_Parts||0), Number(s.Found_Parts||0), s.Status||'in_progress', s.Last_Updated||new Date().toISOString()];
+    const rows = sSheet.getDataRange().getValues();
+    let idx = -1;
+    for (let i = 1; i < rows.length; i++) { if (String(rows[i][0]) === String(s.Set_Num)) { idx = i + 1; break; } }
+    if (idx > 0) sSheet.getRange(idx, 1, 1, SETS_HEADERS.length).setValues([vals]); else sSheet.appendRow(vals);
+  }
+  const items = payload.inventory || [];
+  if (items.length > 0) {
+    const existing = iSheet.getDataRange().getValues();
+    const map = new Map();
+    for (let i = 1; i < existing.length; i++) map.set(String(existing[i][0]), i + 1);
+    const toAppend = [];
+    items.forEach(function(r) {
+      const vals = [r.Record_ID, r.Set_Num, r.Part_Num, r.Part_Name, r.Color_Name, r.Color_Hex||'94A3B8', r.Part_Img_URL||'', Number(r.Qty_Required||0), Number(r.Qty_Found||0), Boolean(r.Is_Complete)];
+      const rowNum = map.get(String(r.Record_ID));
+      if (rowNum) iSheet.getRange(rowNum, 1, 1, INVENTORY_HEADERS.length).setValues([vals]); else toAppend.push(vals);
+    });
+    if (toAppend.length > 0) iSheet.getRange(iSheet.getLastRow() + 1, 1, toAppend.length, INVENTORY_HEADERS.length).setValues(toAppend);
+  }
+  return json_({ ok: true, updated: items.length, message: 'Synced ' + items.length + ' parts to Google Sheets.' });
+}`;
+
+export function SettingsModal({ open, onClose, settings, onSave }: SettingsModalProps) {
+  const [draft, setDraft] = useState<AppSettings>(settings);
+  const [showKey, setShowKey] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
+
+  const apiKeyId = useId();
+  const webhookId = useId();
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    onSave({
+      ...draft,
+      rebrickableApiKey: draft.rebrickableApiKey.trim(),
+      sheetsWebhookUrl: draft.sheetsWebhookUrl.trim(),
+    });
+    onClose();
+  };
+
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      title="Settings & Sync"
+      subtitle="Stored locally in your browser. Never sent anywhere except Rebrickable or your Google Sheet."
+    >
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Rebrickable API Key */}
+        <div className="space-y-1.5">
+          <label htmlFor={apiKeyId} className="block text-sm font-bold text-slate-900">
+            Rebrickable API Key
+          </label>
+          <p className="text-xs text-slate-500">
+            Free at{' '}
+            <a
+              href="https://rebrickable.com/api/"
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-amber-700 underline"
+            >
+              rebrickable.com/api
+            </a>{' '}
+            (Profile &rarr; Settings &rarr; API).
+          </p>
+          <div className="flex gap-2">
+            <input
+              id={apiKeyId}
+              type={showKey ? 'text' : 'password'}
+              value={draft.rebrickableApiKey}
+              onChange={(e) => setDraft({ ...draft, rebrickableApiKey: e.target.value })}
+              placeholder="Paste your Rebrickable API key"
+              className="h-11 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 font-mono text-sm text-slate-900 focus:border-amber-500 focus:bg-white"
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((v) => !v)}
+              aria-label={showKey ? 'Hide API key' : 'Show API key'}
+              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+            >
+              {showKey ? (
+                <EyeOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Eye className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Google Sheets Webhook */}
+        <div className="space-y-1.5">
+          <label htmlFor={webhookId} className="block text-sm font-bold text-slate-900">
+            Google Apps Script Webhook URL (Optional)
+          </label>
+          <p className="text-xs text-slate-500">
+            Syncs <code className="rounded bg-slate-100 px-1">Set_ID, Part_Num, Color, Qty_Required, Qty_Found, Status, Updated_At</code>{' '}
+            via POST/GET.
+          </p>
+          <input
+            id={webhookId}
+            type="url"
+            value={draft.sheetsWebhookUrl}
+            onChange={(e) => setDraft({ ...draft, sheetsWebhookUrl: e.target.value })}
+            placeholder="https://script.google.com/macros/s/.../exec"
+            className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-900 focus:border-amber-500 focus:bg-white"
+          />
+        </div>
+
+        {/* Preferences */}
+        <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+          <label className="flex cursor-pointer items-center justify-between gap-3">
+            <span className="text-sm font-medium text-slate-800">
+              Include spare parts when fetching from Rebrickable
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.includeSpareParts}
+              onChange={(e) => setDraft({ ...draft, includeSpareParts: e.target.checked })}
+              className="h-5 w-5 rounded accent-amber-500"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between gap-3">
+            <span className="text-sm font-medium text-slate-800">
+              Auto-sync to Google Sheets on part tap (debounced)
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.autoSyncOnChange}
+              onChange={(e) => setDraft({ ...draft, autoSyncOnChange: e.target.checked })}
+              className="h-5 w-5 rounded accent-amber-500"
+            />
+          </label>
+        </div>
+
+        {/* Apps Script Helper */}
+        <details className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+          <summary className="cursor-pointer text-sm font-bold text-slate-800">
+            Google Apps Script Template (Code.gs)
+          </summary>
+          <div className="mt-3 space-y-2">
+            <p className="text-xs text-slate-600">
+              In Google Sheets: <strong>Extensions &rarr; Apps Script</strong>, paste this code, and
+              click <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: Me, Who
+              has access: Anyone).
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                await navigator.clipboard.writeText(APPS_SCRIPT_SNIPPET);
+                setCopiedScript(true);
+                setTimeout(() => setCopiedScript(false), 2000);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              {copiedScript ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{copiedScript ? 'Copied Code.gs' : 'Copy Code.gs'}</span>
+            </button>
+          </div>
+        </details>
+
+        <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="touch-target h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="btn-brick-blue touch-target h-11 rounded-xl px-5 text-sm font-bold"
+          >
+            Save Settings
+          </button>
+        </div>
+      </form>
+    </ModalDialog>
+  );
+}

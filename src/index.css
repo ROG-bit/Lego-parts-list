@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #F2F3F5;
+  --color-surface: #FFFFFF;
+  --color-lego-yellow: #FFCF00;
+  --color-lego-yellow-dark: #D4AC00;
+  --color-lego-blue: #006CB7;
+  --color-lego-blue-dark: #004E85;
+  --color-lego-blue-tint: #F0F7FF;
+  --color-brick-red: #D01012;
+  --color-brick-red-dark: #9E0B0D;
+  --color-baseplate-green: #00852B;
+  --color-baseplate-green-dark: #00611F;
+  --color-stud-dark: #1A1A1A;
+  --color-muted-gray: #6B7280;
+  --color-card-border: #E2E5E9;
+
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-block-size: 100dvh;
+    overflow-x: clip;
+    background-color: var(--color-canvas);
+    color: var(--color-stud-dark);
+  }
+
+  :where(a:any-link, button, input, select, textarea):focus-visible {
+    outline: 3px solid var(--color-lego-yellow);
+    outline-offset: 2px;
+  }
+}
+
+/* Subtle LEGO baseplate stud dot texture */
+.bg-baseplate-studs {
+  background-color: var(--color-canvas);
+  background-image: radial-gradient(rgba(26, 26, 26, 0.045) 1.5px, transparent 1.5px);
+  background-size: 20px 20px;
+}
+
+/* 1x1 round LEGO stud color swatch */
+.lego-stud {
+  position: relative;
+  display: inline-block;
+  border-radius: 9999px;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.22),
+    0 0 0 1px rgba(26, 26, 26, 0.16);
+}
+
+.lego-stud::after {
+  content: "";
+  position: absolute;
+  inset: 22%;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+}
+
+/* Tactile brick-like button physics */
+.btn-brick-blue {
+  background-color: var(--color-lego-blue);
+  color: #ffffff;
+  border-bottom: 3px solid var(--color-lego-blue-dark);
+  transition: transform 80ms ease, background-color 120ms ease;
+}
+
+.btn-brick-blue:hover:not(:disabled) {
+  background-color: #0077cc;
+}
+
+.btn-brick-blue:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+}
+
+.btn-brick-yellow {
+  background-color: var(--color-lego-yellow);
+  color: var(--color-stud-dark);
+  border-bottom: 3px solid var(--color-lego-yellow-dark);
+  transition: transform 80ms ease, background-color 120ms ease;
+}
+
+.btn-brick-yellow:hover:not(:disabled) {
+  background-color: #ffd833;
+}
+
+.btn-brick-yellow:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+}
+
+/* Native modal dialog styling & scroll containment per modern-web-guidance */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-inline-size: min(94dvw, 44rem);
+  max-block-size: 90dvh;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+dialog::backdrop {
+  background-color: rgba(26, 26, 26, 0.52);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Tablet-optimized responsive parts grid:
+   Portrait (768px): 3-4 columns (gap 14px)
+   Landscape (1024px+): 5-6 columns (gap 16px) */
+.parts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 0.75rem;
+}
+
+@media (min-width: 768px) {
+  .parts-grid {
+    grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+    gap: 0.875rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .parts-grid {
+    grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+    gap: 1rem;
+  }
+}
+
+.part-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+/* Coarse pointer (tablet/touch) ergonomic hit targets */
+@media (pointer: coarse) {
+  .touch-target {
+    min-block-size: 48px;
+    min-inline-size: 48px;
+  }
+}

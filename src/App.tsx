@@ -1,0 +1,450 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Boxes, Settings, Wifi, WifiOff } from 'lucide-react';
+import type { AppSettings, CloudSyncState, LegoPart, LegoSet } from './types/lego';
+import {
+  deleteSetAndParts,
+  getAllSets,
+  getPartsForSet,
+  loadActiveSetId,
+  loadSettings,
+  saveActiveSetId,
+  savePartsForSet,
+  saveSet,
+  saveSettings,
+  updatePartInSet,
+} from './services/storage';
+import { createSampleSet, fetchSetFromRebrickable } from './services/rebrickable';
+import { parseCustomPartsFile } from './services/importExport';
+import { pullFromSheets, pushSetToSheets } from './services/sheetsSync';
+import { computeSetProgress, SetDashboard, type SetWithProgress } from './components/SetDashboard';
+import { PartsChecklist } from './components/PartsChecklist';
+import { ExportMissingModal } from './components/ExportMissingModal';
+import { SettingsModal } from './components/SettingsModal';
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [sets, setSets] = useState<LegoSet[]>([]);
+  const [partsBySet, setPartsBySet] = useState<Record<string, LegoPart[]>>({});
+  const [activeSetId, setActiveSetId] = useState<string | null>(() => loadActiveSetId());
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [syncState, setSyncState] = useState<CloudSyncState>('idle');
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+
+  const autoSyncTimerRef = useRef<number | null>(null);
+  const pendingSyncSetsRef = useRef<Set<string>>(new Set());
+
+  // Hydrate sets & parts from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    async function hydrate() {
+      const loadedSets = await getAllSets();
+      const loadedParts: Record<string, LegoPart[]> = {};
+      await Promise.all(
+        loadedSets.map(async (s) => {
+          loadedParts[s.setNum] = await getPartsForSet(s.setNum);
+        }),
+      );
+      if (cancelled) return;
+      setSets(loadedSets);
+      setPartsBySet(loadedParts);
+      if (activeSetId && !loadedSets.some((s) => s.setNum === activeSetId)) {
+        setActiveSetId(null);
+        saveActiveSetId(null);
+      }
+      setHydrated(true);
+    }
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSetId]);
+
+  const handlePushToSheets = useCallback(
+    async (targetSetId: string, overrideSet?: LegoSet, overrideParts?: LegoPart[]) => {
+      const targetSet = overrideSet ?? sets.find((s) => s.setNum === targetSetId);
+      const parts = overrideParts ?? partsBySet[targetSetId] ?? [];
+      if (!targetSet) return;
+
+      if (!navigator.onLine) {
+        pendingSyncSetsRef.current.add(targetSetId);
+        setSyncState('saved_local');
+        setSyncMessage('Offline — saved locally and queued for cloud sync.');
+        return;
+      }
+
+      setSyncState('syncing');
+      try {
+        const res = await pushSetToSheets(settings.sheetsWebhookUrl, targetSet, parts);
+        pendingSyncSetsRef.current.delete(targetSetId);
+        setSyncState('synced');
+        setSyncMessage(res.message);
+      } catch (err) {
+        pendingSyncSetsRef.current.add(targetSetId);
+        setSyncState('error');
+        setSyncMessage(err instanceof Error ? err.message : 'Failed to sync to Google Sheets.');
+      }
+    },
+    [sets, partsBySet, settings.sheetsWebhookUrl],
+  );
+
+  // Track online/offline status & flush queued offline syncs when reconnecting
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      if (settings.sheetsWebhookUrl.trim() && pendingSyncSetsRef.current.size > 0) {
+        const queued = Array.from(pendingSyncSetsRef.current);
+        for (const setId of queued) {
+          void handlePushToSheets(setId);
+        }
+      }
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [handlePushToSheets, settings.sheetsWebhookUrl]);
+
+  const handleSaveSettings = (next: AppSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
+
+  const handleOpenSet = (setNum: string) => {
+    setActiveSetId(setNum);
+    saveActiveSetId(setNum);
+    setSyncMessage(null);
+    setSyncState('idle');
+  };
+
+  const handleBackToSets = () => {
+    setActiveSetId(null);
+    saveActiveSetId(null);
+    setSyncMessage(null);
+    setSyncState('idle');
+  };
+
+  const upsertSetWithParts = async (set: LegoSet, parts: LegoPart[]) => {
+    await saveSet(set);
+    await savePartsForSet(set.setNum, parts);
+    setSets((prev) => [set, ...prev.filter((s) => s.setNum !== set.setNum)]);
+    setPartsBySet((prev) => ({ ...prev, [set.setNum]: parts }));
+    handleOpenSet(set.setNum);
+  };
+
+  const handleAddSetByNumber = async (rawSetNum: string) => {
+    const { set, parts } = await fetchSetFromRebrickable(
+      rawSetNum,
+      settings.rebrickableApiKey,
+      settings.includeSpareParts,
+    );
+    await upsertSetWithParts(set, parts);
+  };
+
+  const handleImportFile = async (file: File) => {
+    const text = await file.text();
+    const { set, parts } = parseCustomPartsFile(file.name, text);
+    await upsertSetWithParts(set, parts);
+  };
+
+  const handleLoadSampleSet = async () => {
+    const { set, parts } = createSampleSet();
+    await upsertSetWithParts(set, parts);
+  };
+
+  const handleDeleteSet = async (setNum: string) => {
+    await deleteSetAndParts(setNum);
+    setSets((prev) => prev.filter((s) => s.setNum !== setNum));
+    setPartsBySet((prev) => {
+      const next = { ...prev };
+      delete next[setNum];
+      return next;
+    });
+    if (activeSetId === setNum) {
+      handleBackToSets();
+    }
+  };
+
+  const handlePullSetFromSheets = useCallback(
+    async (targetSetId: string) => {
+      setSyncState('syncing');
+      try {
+        const { inventory } = await pullFromSheets(settings.sheetsWebhookUrl, targetSetId);
+        if (inventory.length === 0) {
+          setSyncState('idle');
+          setSyncMessage('No saved rows found in Google Sheets for this set.');
+          return;
+        }
+        const remoteMap = new Map<string, number>();
+        for (const r of inventory) {
+          remoteMap.set(`${r.Part_Num}__${r.Color_Name}`, r.Qty_Found);
+        }
+
+        const currentParts = partsBySet[targetSetId] ?? [];
+        const now = new Date().toISOString();
+        let updatedCount = 0;
+
+        const nextParts = currentParts.map((p) => {
+          const remoteFound = remoteMap.get(`${p.partNum}__${p.colorName}`);
+          if (remoteFound !== undefined && Number.isFinite(remoteFound)) {
+            const clamped = Math.max(0, Math.min(p.qtyRequired, remoteFound));
+            if (clamped !== p.qtyFound) {
+              updatedCount++;
+              return { ...p, qtyFound: clamped, updatedAt: now };
+            }
+          }
+          return p;
+        });
+
+        await savePartsForSet(targetSetId, nextParts);
+        setPartsBySet((prev) => ({ ...prev, [targetSetId]: nextParts }));
+        setSyncState('synced');
+        setSyncMessage(`Pulled progress from Google Sheets (${updatedCount} parts updated).`);
+      } catch (err) {
+        setSyncState('error');
+        setSyncMessage(err instanceof Error ? err.message : 'Failed to pull from Google Sheets.');
+      }
+    },
+    [partsBySet, settings.sheetsWebhookUrl],
+  );
+
+  const handlePullAllFromCloud = useCallback(async () => {
+    const { sets: remoteSets, inventory } = await pullFromSheets(settings.sheetsWebhookUrl);
+    if (remoteSets.length === 0) {
+      throw new Error('No sets found in your Google Sheet yet.');
+    }
+
+    const now = new Date().toISOString();
+    const invBySet = new Map<string, LegoPart[]>();
+    for (const row of inventory) {
+      const list = invBySet.get(row.Set_Num) ?? [];
+      list.push({
+        id: row.Record_ID || `${row.Part_Num}__${row.Color_Name}`,
+        setId: row.Set_Num,
+        partNum: row.Part_Num,
+        name: row.Part_Name,
+        colorId: list.length + 1,
+        colorName: row.Color_Name,
+        colorRgb: row.Color_Hex || '94A3B8',
+        qtyRequired: row.Qty_Required,
+        qtyFound: Math.max(0, Math.min(row.Qty_Required, row.Qty_Found)),
+        imageUrl: row.Part_Img_URL || null,
+        updatedAt: now,
+      });
+      invBySet.set(row.Set_Num, list);
+    }
+
+    const nextSets: LegoSet[] = [...sets];
+    const nextPartsBySet: Record<string, LegoPart[]> = { ...partsBySet };
+
+    for (const rs of remoteSets) {
+      const restoredSet: LegoSet = {
+        setNum: rs.Set_Num,
+        name: rs.Set_Name,
+        numParts: rs.Total_Parts,
+        imageUrl: rs.Set_Img_URL || null,
+        source: 'cloud',
+        createdAt: rs.Last_Updated || now,
+        updatedAt: rs.Last_Updated || now,
+        lastSyncedAt: now,
+      };
+      const restoredParts = invBySet.get(rs.Set_Num) ?? [];
+      await saveSet(restoredSet);
+      if (restoredParts.length > 0) {
+        await savePartsForSet(rs.Set_Num, restoredParts);
+        nextPartsBySet[rs.Set_Num] = restoredParts;
+      }
+      const existingIdx = nextSets.findIndex((s) => s.setNum === rs.Set_Num);
+      if (existingIdx >= 0) {
+        nextSets[existingIdx] = restoredSet;
+      } else {
+        nextSets.unshift(restoredSet);
+      }
+    }
+
+    setSets(nextSets);
+    setPartsBySet(nextPartsBySet);
+  }, [partsBySet, sets, settings.sheetsWebhookUrl]);
+
+  const handleChangePartQty = (partId: string, nextQty: number) => {
+    if (!activeSetId) return;
+    const currentParts = partsBySet[activeSetId] ?? [];
+    const now = new Date().toISOString();
+
+    let updatedPart: LegoPart | null = null;
+    const nextParts = currentParts.map((p) => {
+      if (p.id !== partId) return p;
+      const clamped = Math.max(0, Math.min(p.qtyRequired, nextQty));
+      updatedPart = { ...p, qtyFound: clamped, updatedAt: now };
+      return updatedPart;
+    });
+
+    if (!updatedPart) return;
+
+    setPartsBySet((prev) => ({ ...prev, [activeSetId]: nextParts }));
+    void updatePartInSet(updatedPart);
+
+    const targetSet = sets.find((s) => s.setNum === activeSetId);
+    let updatedSet: LegoSet | undefined;
+    if (targetSet) {
+      updatedSet = { ...targetSet, updatedAt: now };
+      setSets((prev) => prev.map((s) => (s.setNum === activeSetId ? updatedSet! : s)));
+      void saveSet(updatedSet);
+    }
+
+    if (settings.sheetsWebhookUrl.trim()) {
+      setSyncState('saved_local');
+      pendingSyncSetsRef.current.add(activeSetId);
+
+      // Debounced auto-sync (3 seconds after last tap)
+      if (settings.autoSyncOnChange && isOnline) {
+        if (autoSyncTimerRef.current) {
+          window.clearTimeout(autoSyncTimerRef.current);
+        }
+        const setIdSnapshot = activeSetId;
+        const setSnapshot = updatedSet;
+        autoSyncTimerRef.current = window.setTimeout(() => {
+          void handlePushToSheets(setIdSnapshot, setSnapshot, nextParts);
+        }, 3000);
+      }
+    }
+  };
+
+  const setsWithProgress: SetWithProgress[] = useMemo(
+    () =>
+      sets.map((set) => {
+        const parts = partsBySet[set.setNum] ?? [];
+        const { totalRequired, totalFound } = computeSetProgress(parts);
+        return {
+          set,
+          totalRequired: totalRequired || set.numParts,
+          totalFound,
+        };
+      }),
+    [sets, partsBySet],
+  );
+
+  const activeSet = useMemo(
+    () => sets.find((s) => s.setNum === activeSetId) ?? null,
+    [sets, activeSetId],
+  );
+
+  const activeParts = useMemo(
+    () => (activeSetId ? partsBySet[activeSetId] ?? [] : []),
+    [partsBySet, activeSetId],
+  );
+
+  return (
+    <div className="bg-baseplate-studs flex min-h-[100dvh] flex-col">
+      {/* Top App Bar — Official LEGO Manual Header with 4px LEGO Yellow accent stripe */}
+      <header className="sticky top-0 z-20 border-b border-card-border border-t-4 border-t-lego-yellow bg-surface text-stud-dark shadow-xs">
+        <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={handleBackToSets}
+            className="flex items-center gap-3 text-left focus-visible:rounded-lg"
+          >
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lego-yellow text-stud-dark shadow-xs">
+              <Boxes className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h1 className="text-lg font-extrabold tracking-tight text-stud-dark sm:text-xl">
+                ROG Bricks
+              </h1>
+              <p className="text-xs font-medium text-muted-gray">LEGO Parts Checklist</p>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+                isOnline
+                  ? 'border-baseplate-green/25 bg-baseplate-green/10 text-baseplate-green'
+                  : 'border-lego-yellow-dark/40 bg-lego-yellow/25 text-stud-dark'
+              }`}
+            >
+              {isOnline ? (
+                <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{isOnline ? 'Online' : 'Offline Mode'}</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Open settings"
+              className="touch-target inline-flex h-11 items-center gap-2 rounded-xl border border-card-border bg-canvas px-3.5 text-sm font-semibold text-stud-dark transition hover:bg-slate-200/70"
+            >
+              <Settings className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Settings</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 px-4 py-5 sm:px-6 sm:py-6">
+        {!hydrated ? (
+          <div className="mx-auto max-w-6xl py-16 text-center text-sm font-medium text-muted-gray">
+            Loading local inventory...
+          </div>
+        ) : activeSet ? (
+          <PartsChecklist
+            set={activeSet}
+            parts={activeParts}
+            moveCompletedToBottom={settings.hideCompletedToBottom}
+            onToggleMoveCompleted={(val) =>
+              handleSaveSettings({ ...settings, hideCompletedToBottom: val })
+            }
+            onChangePartQty={handleChangePartQty}
+            onBackToSets={handleBackToSets}
+            onOpenExportModal={() => setExportOpen(true)}
+            hasWebhook={Boolean(settings.sheetsWebhookUrl.trim())}
+            syncState={syncState}
+            onPushToSheets={() => handlePushToSheets(activeSet.setNum)}
+            onPullFromSheets={() => handlePullSetFromSheets(activeSet.setNum)}
+            syncMessage={syncMessage}
+          />
+        ) : (
+          <SetDashboard
+            sets={setsWithProgress}
+            onAddSetByNumber={handleAddSetByNumber}
+            onImportFile={handleImportFile}
+            onLoadSampleSet={handleLoadSampleSet}
+            onPullAllFromCloud={handlePullAllFromCloud}
+            onOpenSet={handleOpenSet}
+            onDeleteSet={handleDeleteSet}
+            hasApiKey={Boolean(settings.rebrickableApiKey.trim())}
+            hasWebhook={Boolean(settings.sheetsWebhookUrl.trim())}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
+      </main>
+
+      {/* Modals */}
+      <SettingsModal
+        key={settingsOpen ? 'open' : 'closed'}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        onSave={handleSaveSettings}
+      />
+
+      <ExportMissingModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        set={activeSet}
+        parts={activeParts}
+      />
+    </div>
+  );
+}

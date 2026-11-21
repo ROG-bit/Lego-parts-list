@@ -1,0 +1,347 @@
+import { useId, useRef, useState, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  Boxes,
+  CloudDownload,
+  FileUp,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import type { LegoPart, LegoSet } from '../types/lego';
+
+export interface SetWithProgress {
+  set: LegoSet;
+  totalRequired: number;
+  totalFound: number;
+}
+
+interface SetDashboardProps {
+  sets: SetWithProgress[];
+  onAddSetByNumber: (setNum: string) => Promise<void>;
+  onImportFile: (file: File) => Promise<void>;
+  onLoadSampleSet: () => Promise<void>;
+  onPullAllFromCloud: () => Promise<void>;
+  onOpenSet: (setNum: string) => void;
+  onDeleteSet: (setNum: string) => Promise<void>;
+  hasApiKey: boolean;
+  hasWebhook: boolean;
+  onOpenSettings: () => void;
+}
+
+export function SetDashboard({
+  sets,
+  onAddSetByNumber,
+  onImportFile,
+  onLoadSampleSet,
+  onPullAllFromCloud,
+  onOpenSet,
+  onDeleteSet,
+  hasApiKey,
+  hasWebhook,
+  onOpenSettings,
+}: SetDashboardProps) {
+  const [setInput, setSetInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const setInputId = useId();
+  const hintId = useId();
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!setInput.trim()) return;
+    setError(null);
+    setLoading(true);
+    try {
+      await onAddSetByNumber(setInput);
+      setSetInput('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load set.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFileChange = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    setLoading(true);
+    try {
+      await onImportFile(file);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to import file.');
+    } finally {
+      setLoading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      {/* Add Set Card */}
+      <section className="rounded-2xl border-[1.5px] border-card-border bg-surface p-5 shadow-xs sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <form onSubmit={handleSubmit} className="flex-1 space-y-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <label htmlFor={setInputId} className="text-base font-bold text-stud-dark">
+                Add LEGO Set by Number
+              </label>
+              <span id={hintId} className="text-xs text-muted-gray">
+                Auto-appends <code className="rounded bg-canvas px-1 py-0.5 font-mono">-1</code> if omitted (e.g.,{' '}
+                <code className="rounded bg-canvas px-1 py-0.5 font-mono">77242</code>)
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2.5 sm:flex-row">
+              <input
+                id={setInputId}
+                type="text"
+                inputMode="text"
+                value={setInput}
+                onChange={(e) => setSetInput(e.target.value)}
+                aria-describedby={hintId}
+                placeholder="e.g. 77242 or 75192-1"
+                className="h-12 flex-1 rounded-xl border border-card-border bg-canvas px-4 text-base font-semibold text-stud-dark placeholder:text-muted-gray focus:border-lego-blue focus:bg-surface"
+              />
+              <button
+                type="submit"
+                disabled={loading || !setInput.trim()}
+                className="btn-brick-blue touch-target inline-flex h-12 items-center justify-center gap-2 rounded-xl px-5 text-base font-bold disabled:opacity-50"
+              >
+                {loading ? (
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Plus className="h-5 w-5" aria-hidden="true" />
+                )}
+                <span>Add Set</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.csv,.txt"
+              className="sr-only"
+              onChange={(e) => handleFileChange(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={loading}
+              className="touch-target inline-flex h-12 items-center gap-2 rounded-xl border border-card-border bg-surface px-4 text-sm font-bold text-stud-dark transition hover:bg-canvas active:scale-[0.99]"
+            >
+              <FileUp className="h-4 w-4 text-lego-blue" aria-hidden="true" />
+              <span>Import JSON / CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void onLoadSampleSet()}
+              disabled={loading}
+              className="btn-brick-yellow touch-target inline-flex h-12 items-center gap-2 rounded-xl px-4 text-sm font-bold"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>Load Demo Set</span>
+            </button>
+
+            {hasWebhook && (
+              <button
+                type="button"
+                onClick={async () => {
+                  setError(null);
+                  setLoading(true);
+                  try {
+                    await onPullAllFromCloud();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to pull from cloud.');
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                disabled={loading}
+                className="touch-target inline-flex h-12 items-center gap-2 rounded-xl border border-lego-blue/30 bg-lego-blue-tint px-4 text-sm font-bold text-lego-blue transition hover:bg-lego-blue/15"
+              >
+                <CloudDownload className="h-4 w-4" aria-hidden="true" />
+                <span>Pull from Cloud</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {!hasApiKey && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-lego-yellow-dark/40 bg-lego-yellow/20 px-4 py-3 text-sm text-stud-dark">
+            <p>
+              <strong>Rebrickable API Key not set:</strong> Add your free API key in Settings to fetch
+              official set inventories, or use <strong>Import JSON / CSV</strong> /{' '}
+              <strong>Load Demo Set</strong>.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="btn-brick-blue rounded-lg px-3 py-1.5 text-xs font-bold"
+            >
+              Open Settings
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-brick-red/30 bg-brick-red/10 px-4 py-3 text-sm font-semibold text-brick-red"
+          >
+            {error}
+          </div>
+        )}
+      </section>
+
+      {/* Saved Sets Grid */}
+      <section aria-labelledby="saved-sets-heading" className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 id="saved-sets-heading" className="text-lg font-bold text-slate-900">
+            Your Saved Sets ({sets.length})
+          </h2>
+        </div>
+
+        {sets.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+            <Boxes className="mb-3 h-12 w-12 text-slate-400" aria-hidden="true" />
+            <h3 className="text-base font-bold text-slate-800">No LEGO sets yet</h3>
+            <p className="mt-1 max-w-md text-sm text-slate-500">
+              Enter a Rebrickable set number above, import a custom CSV/JSON parts list, or load the
+              demo set to start checking off pieces.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {sets.map(({ set, totalRequired, totalFound }) => {
+              const pct = totalRequired > 0 ? Math.round((totalFound / totalRequired) * 100) : 0;
+              const isComplete = totalRequired > 0 && totalFound >= totalRequired;
+              const isConfirming = confirmDeleteId === set.setNum;
+
+              return (
+                <article
+                  key={set.setNum}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-slate-300"
+                >
+                  <div>
+                    <div className="flex items-start gap-3.5">
+                      <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 p-1.5">
+                        {set.imageUrl ? (
+                          <img
+                            src={set.imageUrl}
+                            alt={set.name}
+                            loading="lazy"
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <Boxes className="h-8 w-8 text-slate-400" aria-hidden="true" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                            {set.setNum}
+                          </span>
+                          {set.year && (
+                            <span className="text-xs font-medium text-slate-500">{set.year}</span>
+                          )}
+                        </div>
+                        <h3 className="mt-1 line-clamp-2 text-base font-bold leading-snug text-slate-900">
+                          {set.name}
+                        </h3>
+                      </div>
+                    </div>
+
+                    {/* Progress bar */}
+                    <div className="mt-4 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-bold tabular-nums">
+                        <span className={isComplete ? 'text-baseplate-green' : 'text-stud-dark'}>
+                          {totalFound} / {totalRequired} pieces found
+                        </span>
+                        <span className={isComplete ? 'text-baseplate-green' : 'text-lego-blue'}>
+                          {pct}%
+                        </span>
+                      </div>
+                      <div className="h-3 w-full overflow-hidden rounded-full bg-canvas p-0.5 ring-1 ring-card-border">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isComplete ? 'bg-baseplate-green' : 'bg-lego-blue'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="mt-4 flex items-center gap-2 border-t border-card-border pt-3">
+                    <button
+                      type="button"
+                      onClick={() => onOpenSet(set.setNum)}
+                      className="btn-brick-blue touch-target inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold"
+                    >
+                      <span>Open Checklist</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+
+                    {isConfirming ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void onDeleteSet(set.setNum);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="touch-target h-11 rounded-xl bg-brick-red px-3 text-xs font-bold text-white hover:bg-brick-red-dark"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="touch-target h-11 rounded-xl border border-card-border px-3 text-xs font-semibold text-muted-gray hover:bg-canvas"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(set.setNum)}
+                        aria-label={`Delete set ${set.setNum}`}
+                        className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-card-border text-muted-gray transition hover:border-brick-red/30 hover:bg-brick-red/10 hover:text-brick-red"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function computeSetProgress(parts: LegoPart[]): {
+  totalRequired: number;
+  totalFound: number;
+} {
+  let totalRequired = 0;
+  let totalFound = 0;
+  for (const p of parts) {
+    totalRequired += p.qtyRequired;
+    totalFound += Math.min(p.qtyRequired, p.qtyFound);
+  }
+  return { totalRequired, totalFound };
+}
