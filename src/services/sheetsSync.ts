@@ -128,3 +128,30 @@ export async function pullFromSheets(
     inventory: Array.isArray(data.inventory) ? data.inventory : [],
   };
 }
+
+export async function deleteSetFromSheets(
+  webhookUrl: string,
+  setNum: string,
+): Promise<SyncResult> {
+  const url = webhookUrl.trim();
+  if (!url) {
+    return { ok: false, message: 'No Google Sheets Webhook URL configured.' };
+  }
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'deleteSet', setNum }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to delete set from Google Sheets (${response.status}).`);
+  }
+
+  const data = (await response.json()) as { ok?: boolean; message?: string };
+  if (data.ok === false) {
+    throw new Error(data.message || 'Apps Script returned an error.');
+  }
+
+  return { ok: true, message: data.message || `Deleted ${setNum} from Google Sheets.` };
+}

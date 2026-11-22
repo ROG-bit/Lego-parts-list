@@ -128,6 +128,23 @@ function doPost(e) {
     const setsSheet = getOrCreateSheet_(SETS_SHEET, SETS_HEADERS);
     const invSheet = getOrCreateSheet_(INVENTORY_SHEET, INVENTORY_HEADERS);
 
+    if (payload.action === 'deleteSet' && payload.setNum) {
+      const target = String(payload.setNum);
+      const sRows = setsSheet.getDataRange().getValues();
+      for (let i = sRows.length - 1; i >= 1; i--) {
+        if (String(sRows[i][0]) === target) {
+          setsSheet.deleteRow(i + 1);
+        }
+      }
+      const iRows = invSheet.getDataRange().getValues();
+      for (let i = iRows.length - 1; i >= 1; i--) {
+        if (String(iRows[i][1]) === target) {
+          invSheet.deleteRow(i + 1);
+        }
+      }
+      return jsonResponse_({ ok: true, message: 'Deleted ' + target + ' from Google Sheets.' });
+    }
+
     // 1. Upsert Set row
     if (payload.set && payload.set.Set_Num) {
       const s = payload.set;

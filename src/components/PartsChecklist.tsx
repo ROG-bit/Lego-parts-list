@@ -21,6 +21,7 @@ interface PartsChecklistProps {
   moveCompletedToBottom: boolean;
   onToggleMoveCompleted: (val: boolean) => void;
   onChangePartQty: (partId: string, nextQty: number) => void;
+  onZoomPart: (part: LegoPart) => void;
   onBackToSets: () => void;
   onOpenExportModal: () => void;
   onOpenScanModal: () => void;
@@ -37,6 +38,7 @@ export function PartsChecklist({
   moveCompletedToBottom,
   onToggleMoveCompleted,
   onChangePartQty,
+  onZoomPart,
   onBackToSets,
   onOpenExportModal,
   onOpenScanModal,
@@ -414,7 +416,12 @@ export function PartsChecklist({
       ) : (
         <div className="parts-grid">
           {filteredParts.map((part) => (
-            <PartCard key={part.id} part={part} onChangeQty={onChangePartQty} />
+            <PartCard
+              key={part.id}
+              part={part}
+              onChangeQty={onChangePartQty}
+              onZoomPart={onZoomPart}
+            />
           ))}
         </div>
       )}

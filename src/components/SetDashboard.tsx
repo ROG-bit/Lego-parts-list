@@ -24,7 +24,7 @@ interface SetDashboardProps {
   onLoadSampleSet: () => Promise<void>;
   onPullAllFromCloud: () => Promise<void>;
   onOpenSet: (setNum: string) => void;
-  onDeleteSet: (setNum: string) => Promise<void>;
+  onDeleteSet: (setNum: string, deleteFromCloud?: boolean) => Promise<void>;
   hasApiKey: boolean;
   hasWebhook: boolean;
   onOpenSettings: () => void;
@@ -46,6 +46,7 @@ export function SetDashboard({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [alsoDeleteCloud, setAlsoDeleteCloud] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const setInputId = useId();
@@ -282,45 +283,66 @@ export function SetDashboard({
                   </div>
 
                   {/* Actions */}
-                  <div className="mt-4 flex items-center gap-2 border-t border-card-border pt-3">
-                    <button
-                      type="button"
-                      onClick={() => onOpenSet(set.setNum)}
-                      className="btn-brick-blue touch-target inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold"
-                    >
-                      <span>Open Checklist</span>
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </button>
+                  <div className="mt-4 space-y-2.5 border-t border-card-border pt-3">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenSet(set.setNum)}
+                        className="btn-brick-blue touch-target inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold"
+                      >
+                        <span>Open Checklist</span>
+                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                      </button>
 
-                    {isConfirming ? (
-                      <div className="flex items-center gap-1.5">
+                      {isConfirming ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void onDeleteSet(set.setNum, alsoDeleteCloud);
+                              setConfirmDeleteId(null);
+                              setAlsoDeleteCloud(false);
+                            }}
+                            className="touch-target h-11 rounded-xl bg-brick-red px-3 text-xs font-bold text-white hover:bg-brick-red-dark"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              setAlsoDeleteCloud(false);
+                            }}
+                            className="touch-target h-11 rounded-xl border border-card-border px-3 text-xs font-semibold text-muted-gray hover:bg-canvas"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
                           onClick={() => {
-                            void onDeleteSet(set.setNum);
-                            setConfirmDeleteId(null);
+                            setConfirmDeleteId(set.setNum);
+                            setAlsoDeleteCloud(false);
                           }}
-                          className="touch-target h-11 rounded-xl bg-brick-red px-3 text-xs font-bold text-white hover:bg-brick-red-dark"
+                          aria-label={`Delete set ${set.setNum}`}
+                          className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-card-border text-muted-gray transition hover:border-brick-red/30 hover:bg-brick-red/10 hover:text-brick-red"
                         >
-                          Delete
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="touch-target h-11 rounded-xl border border-card-border px-3 text-xs font-semibold text-muted-gray hover:bg-canvas"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(set.setNum)}
-                        aria-label={`Delete set ${set.setNum}`}
-                        className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-card-border text-muted-gray transition hover:border-brick-red/30 hover:bg-brick-red/10 hover:text-brick-red"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
+                      )}
+                    </div>
+
+                    {isConfirming && hasWebhook && (
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-brick-red/5 px-2.5 py-1.5 text-xs font-semibold text-brick-red">
+                        <input
+                          type="checkbox"
+                          checked={alsoDeleteCloud}
+                          onChange={(e) => setAlsoDeleteCloud(e.target.checked)}
+                          className="h-4 w-4 rounded accent-brick-red"
+                        />
+                        <span>Also delete from Google Sheets</span>
+                      </label>
                     )}
                   </div>
                 </article>

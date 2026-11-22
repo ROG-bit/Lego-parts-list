@@ -53,6 +53,14 @@ function doPost(e) {
   const payload = JSON.parse(e.postData.contents);
   const sSheet = getOrCreateSheet_(SETS_SHEET, SETS_HEADERS);
   const iSheet = getOrCreateSheet_(INVENTORY_SHEET, INVENTORY_HEADERS);
+  if (payload.action === 'deleteSet' && payload.setNum) {
+    const t = String(payload.setNum);
+    const sr = sSheet.getDataRange().getValues();
+    for (let i = sr.length - 1; i >= 1; i--) { if (String(sr[i][0]) === t) sSheet.deleteRow(i + 1); }
+    const ir = iSheet.getDataRange().getValues();
+    for (let i = ir.length - 1; i >= 1; i--) { if (String(ir[i][1]) === t) iSheet.deleteRow(i + 1); }
+    return json_({ ok: true, message: 'Deleted ' + t + ' from Google Sheets.' });
+  }
   if (payload.set && payload.set.Set_Num) {
     const s = payload.set;
     const vals = [s.Set_Num, s.Set_Name, s.Set_Img_URL||'', Number(s.Total_Parts||0), Number(s.Found_Parts||0), s.Status||'in_progress', s.Last_Updated||new Date().toISOString()];

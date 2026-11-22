@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Boxes, Settings, Wifi, WifiOff } from 'lucide-react';
+import { Boxes, RotateCcw, Settings, Wifi, WifiOff, X } from 'lucide-react';
 import type { AppSettings, CloudSyncState, LegoPart, LegoSet } from './types/lego';
 import {
   consumeSetupLinkFromHash,
@@ -17,12 +17,20 @@ import {
 } from './services/storage';
 import { createSampleSet, fetchSetFromRebrickable } from './services/rebrickable';
 import { parseCustomPartsFile } from './services/importExport';
-import { pullFromSheets, pushSetToSheets } from './services/sheetsSync';
+import { deleteSetFromSheets, pullFromSheets, pushSetToSheets } from './services/sheetsSync';
 import { computeSetProgress, SetDashboard, type SetWithProgress } from './components/SetDashboard';
 import { PartsChecklist } from './components/PartsChecklist';
 import { ExportMissingModal } from './components/ExportMissingModal';
+import { PartZoomModal } from './components/PartZoomModal';
 import { ScanPartsModal } from './components/ScanPartsModal';
 import { SettingsModal } from './components/SettingsModal';
+
+interface UndoToastState {
+  setId: string;
+  partId: string;
+  prevQty: number;
+  label: string;
+}
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -35,12 +43,16 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [zoomedPart, setZoomedPart] = useState<LegoPart | null>(null);
+  const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [syncState, setSyncState] = useState<CloudSyncState>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
   const autoSyncTimerRef = useRef<number | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
   const pendingSyncSetsRef = useRef<Set<string>>(new Set());
+  const autoPulledRef = useRef(false);
 
   // Hydrate settings (setup link / IndexedDB backup) & sets/parts on mount
   useEffect(() => {
@@ -79,6 +91,101 @@ export default function App() {
         saveActiveSetId(null);
       }
       setHydrated(true);
+
+      // Auto-pull from Google Sheets on startup when online & configured
+      const activeSettings = loadSettings();
+      if (
+        !autoPulledRef.current &&
+        navigator.onLine &&
+        activeSettings.sheetsWebhookUrl.trim() &&
+        pendingSyncSetsRef.current.size === 0
+      ) {
+        autoPulledRef.current = true;
+        try {
+          const { sets: remoteSets, inventory } = await pullFromSheets(
+            activeSettings.sheetsWebhookUrl,
+          );
+          if (cancelled || remoteSets.length === 0) return;
+
+          const now = new Date().toISOString();
+          const invBySet = new Map<string, LegoPart[]>();
+          for (const row of inventory) {
+            const list = invBySet.get(row.Set_Num) ?? [];
+            list.push({
+              id: row.Record_ID || `${row.Part_Num}__${row.Color_Name}`,
+              setId: row.Set_Num,
+              partNum: row.Part_Num,
+              name: row.Part_Name,
+              colorId: list.length + 1,
+              colorName: row.Color_Name,
+              colorRgb: row.Color_Hex || '94A3B8',
+              qtyRequired: row.Qty_Required,
+              qtyFound: Math.max(0, Math.min(row.Qty_Required, row.Qty_Found)),
+              imageUrl: row.Part_Img_URL || null,
+              updatedAt: now,
+            });
+            invBySet.set(row.Set_Num, list);
+          }
+
+          const mergedSets = [...loadedSets];
+          const mergedParts = { ...loadedParts };
+          let anyChanged = false;
+
+          for (const rs of remoteSets) {
+            const localIdx = mergedSets.findIndex((s) => s.setNum === rs.Set_Num);
+            const localSet = localIdx >= 0 ? mergedSets[localIdx] : null;
+            const remoteRows = invBySet.get(rs.Set_Num) ?? [];
+
+            if (!localSet) {
+              const restoredSet: LegoSet = {
+                setNum: rs.Set_Num,
+                name: rs.Set_Name,
+                numParts: rs.Total_Parts,
+                imageUrl: rs.Set_Img_URL || null,
+                source: 'cloud',
+                createdAt: rs.Last_Updated || now,
+                updatedAt: rs.Last_Updated || now,
+                lastSyncedAt: now,
+              };
+              await saveSet(restoredSet);
+              if (remoteRows.length > 0) {
+                await savePartsForSet(rs.Set_Num, remoteRows);
+                mergedParts[rs.Set_Num] = remoteRows;
+              }
+              mergedSets.unshift(restoredSet);
+              anyChanged = true;
+            } else if (rs.Last_Updated && rs.Last_Updated > localSet.updatedAt && remoteRows.length > 0) {
+              const remoteMap = new Map<string, number>();
+              for (const r of remoteRows) {
+                remoteMap.set(`${r.partNum}__${r.colorName}`, r.qtyFound);
+              }
+              const currentParts = mergedParts[rs.Set_Num] ?? [];
+              const updatedParts = currentParts.map((p) => {
+                const rf = remoteMap.get(`${p.partNum}__${p.colorName}`);
+                if (rf !== undefined) {
+                  return { ...p, qtyFound: Math.max(0, Math.min(p.qtyRequired, rf)), updatedAt: now };
+                }
+                return p;
+              });
+              const updatedSet = { ...localSet, updatedAt: rs.Last_Updated, lastSyncedAt: now };
+              await saveSet(updatedSet);
+              await savePartsForSet(rs.Set_Num, updatedParts);
+              mergedSets[localIdx] = updatedSet;
+              mergedParts[rs.Set_Num] = updatedParts;
+              anyChanged = true;
+            }
+          }
+
+          if (!cancelled && anyChanged) {
+            setSets(mergedSets);
+            setPartsBySet(mergedParts);
+            setSyncState('synced');
+            setSyncMessage('Auto-synced latest progress from Google Sheets.');
+          }
+        } catch {
+          // Silent background auto-pull failure so offline/startup stays smooth
+        }
+      }
     }
     void hydrate();
     return () => {
@@ -181,7 +288,7 @@ export default function App() {
     await upsertSetWithParts(set, parts);
   };
 
-  const handleDeleteSet = async (setNum: string) => {
+  const handleDeleteSet = async (setNum: string, deleteFromCloud = false) => {
     await deleteSetAndParts(setNum);
     setSets((prev) => prev.filter((s) => s.setNum !== setNum));
     setPartsBySet((prev) => {
@@ -191,6 +298,13 @@ export default function App() {
     });
     if (activeSetId === setNum) {
       handleBackToSets();
+    }
+    if (deleteFromCloud && settings.sheetsWebhookUrl.trim()) {
+      try {
+        await deleteSetFromSheets(settings.sheetsWebhookUrl, setNum);
+      } catch {
+        // Local deletion already succeeded; cloud delete failure is non-blocking
+      }
     }
   };
 
@@ -295,48 +409,76 @@ export default function App() {
     setPartsBySet(nextPartsBySet);
   }, [partsBySet, sets, settings.sheetsWebhookUrl]);
 
-  const handleChangePartQty = (partId: string, nextQty: number) => {
-    if (!activeSetId) return;
-    const currentParts = partsBySet[activeSetId] ?? [];
+  const applyPartQtyChange = (
+    targetSetId: string,
+    partId: string,
+    nextQty: number,
+    showUndo: boolean,
+  ) => {
+    const currentParts = partsBySet[targetSetId] ?? [];
     const now = new Date().toISOString();
 
+    let prevQty = 0;
     let updatedPart: LegoPart | null = null;
     const nextParts = currentParts.map((p) => {
       if (p.id !== partId) return p;
+      prevQty = p.qtyFound;
       const clamped = Math.max(0, Math.min(p.qtyRequired, nextQty));
       updatedPart = { ...p, qtyFound: clamped, updatedAt: now };
       return updatedPart;
     });
 
     if (!updatedPart) return;
+    const finalPart = updatedPart as LegoPart;
+    if (finalPart.qtyFound === prevQty) return;
 
-    setPartsBySet((prev) => ({ ...prev, [activeSetId]: nextParts }));
-    void updatePartInSet(updatedPart);
+    setPartsBySet((prev) => ({ ...prev, [targetSetId]: nextParts }));
+    void updatePartInSet(finalPart);
 
-    const targetSet = sets.find((s) => s.setNum === activeSetId);
+    if (showUndo) {
+      if (undoTimerRef.current) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+      setUndoToast({
+        setId: targetSetId,
+        partId,
+        prevQty,
+        label: `${finalPart.partNum} • ${finalPart.colorName} (${finalPart.qtyFound}/${finalPart.qtyRequired})`,
+      });
+      undoTimerRef.current = window.setTimeout(() => {
+        setUndoToast(null);
+      }, 5000);
+    }
+
+    const targetSet = sets.find((s) => s.setNum === targetSetId);
     let updatedSet: LegoSet | undefined;
     if (targetSet) {
       updatedSet = { ...targetSet, updatedAt: now };
-      setSets((prev) => prev.map((s) => (s.setNum === activeSetId ? updatedSet! : s)));
+      setSets((prev) => prev.map((s) => (s.setNum === targetSetId ? updatedSet! : s)));
       void saveSet(updatedSet);
     }
 
     if (settings.sheetsWebhookUrl.trim()) {
       setSyncState('saved_local');
-      pendingSyncSetsRef.current.add(activeSetId);
+      pendingSyncSetsRef.current.add(targetSetId);
 
       // Debounced auto-sync (3 seconds after last tap)
       if (settings.autoSyncOnChange && isOnline) {
         if (autoSyncTimerRef.current) {
           window.clearTimeout(autoSyncTimerRef.current);
         }
-        const setIdSnapshot = activeSetId;
+        const setIdSnapshot = targetSetId;
         const setSnapshot = updatedSet;
         autoSyncTimerRef.current = window.setTimeout(() => {
           void handlePushToSheets(setIdSnapshot, setSnapshot, nextParts);
         }, 3000);
       }
     }
+  };
+
+  const handleChangePartQty = (partId: string, nextQty: number) => {
+    if (!activeSetId) return;
+    applyPartQtyChange(activeSetId, partId, nextQty, true);
   };
 
   const handleBatchIncrementParts = (updates: Array<{ partId: string; addQty: number }>) => {
@@ -469,6 +611,7 @@ export default function App() {
               handleSaveSettings({ ...settings, hideCompletedToBottom: val })
             }
             onChangePartQty={handleChangePartQty}
+            onZoomPart={(part) => setZoomedPart(part)}
             onBackToSets={handleBackToSets}
             onOpenExportModal={() => setExportOpen(true)}
             onOpenScanModal={() => setScanOpen(true)}
@@ -509,6 +652,42 @@ export default function App() {
         set={activeSet}
         parts={activeParts}
       />
+
+      <PartZoomModal part={zoomedPart} onClose={() => setZoomedPart(null)} />
+
+      {/* 5-Second Floating Undo Toast */}
+      {undoToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-stud-dark/15 bg-stud-dark px-4 py-2.5 text-sm font-semibold text-white shadow-xl"
+        >
+          <span className="truncate max-w-[55dvw]">{undoToast.label}</span>
+          <button
+            type="button"
+            onClick={() => {
+              applyPartQtyChange(undoToast.setId, undoToast.partId, undoToast.prevQty, false);
+              setUndoToast(null);
+              if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-lego-yellow px-3 py-1.5 text-xs font-extrabold text-stud-dark hover:bg-lego-yellow/90"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Undo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUndoToast(null);
+              if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+            }}
+            aria-label="Dismiss undo notification"
+            className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {activeSet && (
         <ScanPartsModal
