@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Boxes, Settings, Wifi, WifiOff } from 'lucide-react';
 import type { AppSettings, CloudSyncState, LegoPart, LegoSet } from './types/lego';
 import {
+  consumeSetupLinkFromHash,
   deleteSetAndParts,
   getAllSets,
   getPartsForSet,
+  hydrateSettingsFromDb,
   loadActiveSetId,
   loadSettings,
   saveActiveSetId,
@@ -40,10 +42,28 @@ export default function App() {
   const autoSyncTimerRef = useRef<number | null>(null);
   const pendingSyncSetsRef = useRef<Set<string>>(new Set());
 
-  // Hydrate sets & parts from IndexedDB on mount
+  // Hydrate settings (setup link / IndexedDB backup) & sets/parts on mount
   useEffect(() => {
     let cancelled = false;
     async function hydrate() {
+      const fromHash = consumeSetupLinkFromHash();
+      if (fromHash) {
+        const merged = { ...loadSettings(), ...fromHash };
+        saveSettings(merged);
+        if (!cancelled) {
+          setSettings(merged);
+          setSyncMessage('Settings imported from setup link and saved locally.');
+        }
+      } else {
+        const current = loadSettings();
+        if (!current.rebrickableApiKey && !current.geminiApiKey && !current.sheetsWebhookUrl) {
+          const fromDb = await hydrateSettingsFromDb();
+          if (fromDb && !cancelled) {
+            setSettings(fromDb);
+          }
+        }
+      }
+
       const loadedSets = await getAllSets();
       const loadedParts: Record<string, LegoPart[]> = {};
       await Promise.all(

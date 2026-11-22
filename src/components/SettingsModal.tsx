@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
-import { Check, Copy, Eye, EyeOff } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Link2 } from 'lucide-react';
 import type { AppSettings } from '../types/lego';
+import { buildSetupLink } from '../services/storage';
 import { ModalDialog } from './ModalDialog';
 
 interface SettingsModalProps {
@@ -81,6 +82,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
   const [showKey, setShowKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
+  const [copiedSetupLink, setCopiedSetupLink] = useState(false);
 
   const apiKeyId = useId();
   const geminiKeyId = useId();
@@ -262,20 +264,41 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
           </div>
         </details>
 
-        <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
           <button
             type="button"
-            onClick={onClose}
-            className="touch-target h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={async () => {
+              const url = buildSetupLink(draft);
+              await navigator.clipboard.writeText(url);
+              setCopiedSetupLink(true);
+              setTimeout(() => setCopiedSetupLink(false), 2500);
+            }}
+            className="touch-target inline-flex h-11 items-center gap-2 rounded-xl border border-lego-blue/30 bg-lego-blue-tint px-3.5 text-xs font-bold text-lego-blue hover:bg-lego-blue/15"
+            title="Copy a private link to transfer these keys to your tablet or phone"
           >
-            Cancel
+            {copiedSetupLink ? (
+              <Check className="h-4 w-4 text-baseplate-green" aria-hidden="true" />
+            ) : (
+              <Link2 className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{copiedSetupLink ? 'Copied Setup Link!' : 'Copy Setup Link'}</span>
           </button>
-          <button
-            type="submit"
-            className="btn-brick-blue touch-target h-11 rounded-xl px-5 text-sm font-bold"
-          >
-            Save Settings
-          </button>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="touch-target h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn-brick-blue touch-target h-11 rounded-xl px-5 text-sm font-bold"
+            >
+              Save Settings
+            </button>
+          </div>
         </div>
       </form>
     </ModalDialog>

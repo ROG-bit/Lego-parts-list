@@ -6,9 +6,10 @@ const FALLBACK_SETS_KEY = 'lego_parts_sets_fallback_v1';
 const FALLBACK_PARTS_KEY = 'lego_parts_parts_fallback_v1';
 
 const DB_NAME = 'lego_parts_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_SETS = 'sets';
 const STORE_PARTS = 'parts';
+const STORE_META = 'meta';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   rebrickableApiKey: '',
@@ -31,6 +32,92 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  void saveSettingsToDb(settings);
+}
+
+async function saveSettingsToDb(settings: AppSettings): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({ key: 'settings', value: settings });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore IndexedDB errors; localStorage already has the settings
+  }
+}
+
+export async function hydrateSettingsFromDb(): Promise<AppSettings | null> {
+  try {
+    const db = await openDb();
+    const record = await new Promise<{ key: string; value: AppSettings } | undefined>(
+      (resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).get('settings');
+        req.onsuccess = () => resolve(req.result as { key: string; value: AppSettings } | undefined);
+        req.onerror = () => reject(req.error);
+      },
+    );
+    if (!record?.value) return null;
+    const merged = { ...DEFAULT_SETTINGS, ...record.value };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+    return merged;
+  } catch {
+    return null;
+  }
+}
+
+function toBase64Url(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(b64: string): string {
+  const padded = b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+export function buildSetupLink(settings: AppSettings): string {
+  const payload = {
+    r: settings.rebrickableApiKey.trim(),
+    g: settings.geminiApiKey.trim(),
+    s: settings.sheetsWebhookUrl.trim(),
+    a: settings.autoSyncOnChange,
+    p: settings.includeSpareParts,
+  };
+  const encoded = toBase64Url(JSON.stringify(payload));
+  return `${window.location.origin}${window.location.pathname}#setup=${encoded}`;
+}
+
+export function consumeSetupLinkFromHash(): Partial<AppSettings> | null {
+  try {
+    const hash = window.location.hash;
+    if (!hash.startsWith('#setup=')) return null;
+    const encoded = hash.slice('#setup='.length);
+    const parsed = JSON.parse(fromBase64Url(encoded)) as {
+      r?: string;
+      g?: string;
+      s?: string;
+      a?: boolean;
+      p?: boolean;
+    };
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    return {
+      ...(typeof parsed.r === 'string' ? { rebrickableApiKey: parsed.r } : {}),
+      ...(typeof parsed.g === 'string' ? { geminiApiKey: parsed.g } : {}),
+      ...(typeof parsed.s === 'string' ? { sheetsWebhookUrl: parsed.s } : {}),
+      ...(typeof parsed.a === 'boolean' ? { autoSyncOnChange: parsed.a } : {}),
+      ...(typeof parsed.p === 'boolean' ? { includeSpareParts: parsed.p } : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function loadActiveSetId(): string | null {
@@ -64,6 +151,9 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_PARTS)) {
         const partsStore = db.createObjectStore(STORE_PARTS, { keyPath: ['setId', 'id'] });
         partsStore.createIndex('by_set', 'setId', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_META)) {
+        db.createObjectStore(STORE_META, { keyPath: 'key' });
       }
     };
     req.onsuccess = () => resolve(req.result);
