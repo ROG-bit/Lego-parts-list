@@ -163,14 +163,18 @@ export async function recognizeLegoPartsInImage(
   };
 
   let response: Response | null = null;
+  const triedModels = new Set<string>();
+
   for (const model of FLASH_MODELS) {
+    triedModels.add(model);
     const attempt = await callModel(model);
     response = attempt;
-    if (attempt.status !== 404) break;
+    // Retry next model on 404 (not found) or 503 (temporary high demand)
+    if (attempt.status !== 404 && attempt.status !== 503) break;
   }
 
-  // If all preset names returned 404, query ListModels for an active Flash model on this key
-  if (response?.status === 404) {
+  // If preset models returned 404 or 503, query ListModels for any other active Flash model
+  if (response && (response.status === 404 || response.status === 503)) {
     const listRes = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
     );
@@ -178,17 +182,20 @@ export async function recognizeLegoPartsInImage(
       const listData = (await listRes.json()) as {
         models?: Array<{ name: string; supportedGenerationMethods?: string[] }>;
       };
-      const candidate = (listData.models ?? []).find(
+      const candidates = (listData.models ?? []).filter(
         (m) =>
           m.supportedGenerationMethods?.includes('generateContent') &&
           m.name.includes('gemini') &&
           m.name.includes('flash') &&
           !m.name.includes('tts') &&
           !m.name.includes('image') &&
-          !m.name.includes('live'),
+          !m.name.includes('live') &&
+          !triedModels.has(m.name.replace(/^models\//, '')),
       );
-      if (candidate) {
-        response = await callModel(candidate.name);
+      for (const candidate of candidates.slice(0, 3)) {
+        const attempt = await callModel(candidate.name);
+        response = attempt;
+        if (attempt.status !== 404 && attempt.status !== 503) break;
       }
     }
   }
@@ -197,16 +204,22 @@ export async function recognizeLegoPartsInImage(
     throw new Error('Could not reach Gemini API.');
   }
 
-  if (response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404) {
-    const errText = await response.text();
-    throw new Error(`Gemini API rejected the request (${response.status}): ${errText.slice(0, 180)}`);
-  }
-  if (response.status === 429) {
-    throw new Error('Gemini API rate limit reached. Wait a few seconds and try again.');
-  }
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini API error (${response.status}): ${errText.slice(0, 180)}`);
+    const rawErr = await response.text();
+    let parsedMsg = rawErr.slice(0, 180);
+    try {
+      const errJson = JSON.parse(rawErr) as { error?: { message?: string } };
+      if (errJson.error?.message) parsedMsg = errJson.error.message;
+    } catch {
+      // Keep raw snippet
+    }
+    if (response.status === 503) {
+      throw new Error(`Gemini servers are temporarily busy (503): ${parsedMsg}`);
+    }
+    if (response.status === 429) {
+      throw new Error('Gemini API rate limit reached. Wait a few seconds and try again.');
+    }
+    throw new Error(`Gemini API error (${response.status}): ${parsedMsg}`);
   }
 
   const data = (await response.json()) as {

@@ -413,9 +413,14 @@ export default function App() {
               <Boxes className="h-5 w-5" aria-hidden="true" />
             </span>
             <div>
-              <h1 className="text-lg font-extrabold tracking-tight text-stud-dark sm:text-xl">
-                ROG Bricks
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-lg font-extrabold tracking-tight text-stud-dark sm:text-xl">
+                  ROG Bricks
+                </h1>
+                <span className="rounded-md border border-card-border bg-canvas px-1.5 py-0.5 font-mono text-[11px] font-semibold text-muted-gray">
+                  v{__APP_VERSION__}
+                </span>
+              </div>
               <p className="text-xs font-medium text-muted-gray">LEGO Parts Checklist</p>
             </div>
           </button>
