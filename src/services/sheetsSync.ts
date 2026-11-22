@@ -36,6 +36,8 @@ export function buildSheetInventoryRows(parts: LegoPart[]): SheetInventoryRow[] 
     Qty_Required: p.qtyRequired,
     Qty_Found: p.qtyFound,
     Is_Complete: p.qtyFound >= p.qtyRequired,
+    BrickLink_Part_ID: p.brickLinkPartId ?? '',
+    BrickLink_Color_ID: p.brickLinkColorId ?? '',
   }));
 }
 

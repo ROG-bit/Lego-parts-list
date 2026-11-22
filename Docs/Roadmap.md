@@ -115,3 +115,58 @@ Because LEGO does not provide a public API for direct parts lookup, the architec
   * Push the codebase to a public GitHub repository.
   * ✅ Configured `vite.config.ts` with relative `base: './'` and added `.github/workflows/deploy.yml` to automatically build and deploy to **GitHub Pages** on every push to `main`.
   * Install the live URL onto the tablet's home screen and run an end-to-end test with a physical set.
+
+---
+
+### Sprint 5: Uncategorized Loose-Parts Inventory
+**Goal:** Allow loose, unbuilt, and unknown-origin pieces to be logged, searched, counted, edited, and backed up independently from all named set inventories.
+
+* **Task 5.1: Separate Loose-Parts Data Model**
+  * Add a dedicated loose-parts collection to local IndexedDB storage.
+  * Aggregate inventory by part number and exact LEGO color.
+  * Store: `Record_ID`, `Part_Num`, `Part_Name`, `Color_ID`, `Color_Name`, `Color_Hex`, `Part_Img_URL`, `Quantity`, `Created_At`, and `Last_Updated`.
+  * Use a stable record ID based on part number plus color ID so repeated entries update the existing lot instead of creating duplicates.
+  * Keep loose-parts records fully separate from `LegoSet` and `LegoPart` set inventory records.
+
+* **Task 5.2: Loose-Parts Dashboard**
+  * Add an **Uncategorized Inventory** entry to the main dashboard navigation.
+  * Show a responsive inventory grid with part image, part number, part name, color swatch, and aggregate quantity.
+  * Add search by part number or part name and filter by color.
+  * Add quantity controls for incrementing, decrementing, and setting a quantity.
+  * Add lot removal with a confirmation dialog.
+  * Add a clear empty-state action for adding the first loose part.
+
+* **Task 5.3: Manual Rebrickable Part Search and Entry**
+  * Reuse the existing Rebrickable API key and settings.
+  * Add a search interface that accepts a LEGO part number and retrieves matching catalog details and available colors.
+  * Let the user select one exact color and enter the physical quantity.
+  * Let the user search again and quickly add multiple part/color lots in one session.
+  * Handle unknown or failed catalog lookups with a manual fallback for part number, name, color name, and optional image URL.
+  * Defer photo/AI recognition and barcode-style entry until after the basic manual workflow is proven.
+
+* **Task 5.4: Dedicated Google Sheets Storage**
+  * Add a `LooseParts` tab to the existing Google Sheet/database rather than mixing loose parts into the `Sets` or `Inventory` tabs.
+  * Schema: `Record_ID`, `Part_Num`, `Part_Name`, `Color_ID`, `Color_Name`, `Color_Hex`, `Part_Img_URL`, `Quantity`, `Created_At`, `Last_Updated`.
+  * Update the Apps Script with loose-parts sync actions:
+    * `syncLooseParts` replaces or upserts the collection batch.
+    * `deleteLoosePart` removes one record.
+  * Use the existing webhook/settings connection, while keeping set synchronization and loose-parts synchronization independent.
+  * Support manual sync and pull/restore for cross-device use.
+
+* **Task 5.5: Offline and Export Behavior**
+  * Apply the existing local-first and offline queue patterns to loose-parts changes.
+  * Debounce cloud updates consistently with set inventory updates.
+  * Provide copyable/checklist and CSV export formats for the loose-parts inventory.
+  * Show clear sync status for local, syncing, synced, and error states.
+
+* **Task 5.6: Verification and UX Acceptance**
+  * Verify that identical part/color entries always merge into one loose-parts lot.
+  * Verify that deleting or changing loose-parts data never affects set inventory.
+  * Test offline entry, reconnect sync, cross-device pull, quantity decrements, duplicate prevention, and CSV export.
+  * Keep the feature usable on a large tablet with the existing touch-target and visual hierarchy patterns.
+
+### Explicitly Deferred from the Initial Loose-Parts Scope
+* Container, box, drawer, or physical storage-location assignment.
+* Photo/AI recognition for cataloging previously unknown pieces.
+* Append-only transaction history or a dedicated loose-parts event log.
+* Import/export of loose-parts data from the set CSV/JSON import workflow.

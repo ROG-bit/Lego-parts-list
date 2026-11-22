@@ -20,7 +20,7 @@ export function PartZoomModal({ part, onClose }: PartZoomModalProps) {
       subtitle={part.name}
     >
       <div className="space-y-4">
-        <div className="flex aspect-square max-h-[48dvh] w-full items-center justify-center rounded-2xl border border-card-border bg-surface p-6">
+        <div className="flex aspect-square max-h-[48dvh] w-full items-center justify-center rounded-2xl border border-white/10 bg-white p-6">
           {part.imageUrl ? (
             <img
               src={part.imageUrl}

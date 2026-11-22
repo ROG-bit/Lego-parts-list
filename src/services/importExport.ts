@@ -58,12 +58,19 @@ export function exportMissingAsBrickLinkXml(parts: LegoPart[]): string {
   const missing = getMissingParts(parts);
   const items = missing
     .map(
-      (p) => `  <ITEM>
+      (p) => {
+        const brickLinkPartId = p.brickLinkPartId || p.partNum;
+        const colorTag =
+          p.brickLinkColorId && p.brickLinkColorId.trim()
+            ? `\n    <COLOR>${escapeXml(p.brickLinkColorId.trim())}</COLOR>`
+            : '';
+        return `  <ITEM>
     <ITEMTYPE>P</ITEMTYPE>
-    <ITEMID>${escapeXml(p.partNum)}</ITEMID>
+    <ITEMID>${escapeXml(brickLinkPartId)}</ITEMID>${colorTag}
     <MINQTY>${p.missingCount}</MINQTY>
     <REMARKS>${escapeXml(p.colorName)}</REMARKS>
-  </ITEM>`,
+  </ITEM>`;
+      },
     )
     .join('\n');
 

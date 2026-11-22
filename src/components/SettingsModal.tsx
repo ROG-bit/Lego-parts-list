@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
-import { Check, Copy, Eye, EyeOff, Link2 } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Link2, Moon } from 'lucide-react';
 import type { AppSettings } from '../types/lego';
 import { buildSetupLink } from '../services/storage';
 import { ModalDialog } from './ModalDialog';
@@ -16,7 +16,7 @@ const APPS_SCRIPT_SNIPPET = `// Full 2-tab LEGO_Inventory_DB script (Sets + Inve
 const SETS_SHEET = 'Sets';
 const INVENTORY_SHEET = 'Inventory';
 const SETS_HEADERS = ['Set_Num','Set_Name','Set_Img_URL','Total_Parts','Found_Parts','Status','Last_Updated'];
-const INVENTORY_HEADERS = ['Record_ID','Set_Num','Part_Num','Part_Name','Color_Name','Color_Hex','Part_Img_URL','Qty_Required','Qty_Found','Is_Complete'];
+const INVENTORY_HEADERS = ['Record_ID','Set_Num','Part_Num','Part_Name','Color_Name','Color_Hex','Part_Img_URL','Qty_Required','Qty_Found','Is_Complete','BrickLink_Part_ID','BrickLink_Color_ID'];
 
 function getOrCreateSheet_(name, headers) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -43,7 +43,7 @@ function doGet(e) {
   if (iSheet && iSheet.getLastRow() > 1) {
     iSheet.getDataRange().getValues().slice(1).forEach(function(r) {
       if (!setId || String(r[1]) === String(setId)) {
-        inventory.push({ Record_ID: String(r[0]), Set_Num: String(r[1]), Part_Num: String(r[2]), Part_Name: String(r[3]), Color_Name: String(r[4]), Color_Hex: String(r[5]||'94A3B8'), Part_Img_URL: String(r[6]||''), Qty_Required: Number(r[7]||0), Qty_Found: Number(r[8]||0), Is_Complete: r[9] === true || String(r[9]).toUpperCase() === 'TRUE' });
+        inventory.push({ Record_ID: String(r[0]), Set_Num: String(r[1]), Part_Num: String(r[2]), Part_Name: String(r[3]), Color_Name: String(r[4]), Color_Hex: String(r[5]||'94A3B8'), Part_Img_URL: String(r[6]||''), Qty_Required: Number(r[7]||0), Qty_Found: Number(r[8]||0), Is_Complete: r[9] === true || String(r[9]).toUpperCase() === 'TRUE', BrickLink_Part_ID: String(r[10]||''), BrickLink_Color_ID: String(r[11]||'') });
       }
     });
   }
@@ -76,7 +76,7 @@ function doPost(e) {
     for (let i = 1; i < existing.length; i++) map.set(String(existing[i][0]), i + 1);
     const toAppend = [];
     items.forEach(function(r) {
-      const vals = [r.Record_ID, r.Set_Num, r.Part_Num, r.Part_Name, r.Color_Name, r.Color_Hex||'94A3B8', r.Part_Img_URL||'', Number(r.Qty_Required||0), Number(r.Qty_Found||0), Boolean(r.Is_Complete)];
+      const vals = [r.Record_ID, r.Set_Num, r.Part_Num, r.Part_Name, r.Color_Name, r.Color_Hex||'94A3B8', r.Part_Img_URL||'', Number(r.Qty_Required||0), Number(r.Qty_Found||0), Boolean(r.Is_Complete), r.BrickLink_Part_ID||'', r.BrickLink_Color_ID||''];
       const rowNum = map.get(String(r.Record_ID));
       if (rowNum) iSheet.getRange(rowNum, 1, 1, INVENTORY_HEADERS.length).setValues([vals]); else toAppend.push(vals);
     });
@@ -117,10 +117,10 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
       <form onSubmit={handleSubmit} className="space-y-5">
         {/* Rebrickable API Key */}
         <div className="space-y-1.5">
-          <label htmlFor={apiKeyId} className="block text-sm font-bold text-slate-900">
+          <label htmlFor={apiKeyId} className="block text-sm font-bold text-stud-dark">
             Rebrickable API Key
           </label>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted-gray">
             Free at{' '}
             <a
               href="https://rebrickable.com/api/"
@@ -139,13 +139,13 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
               value={draft.rebrickableApiKey}
               onChange={(e) => setDraft({ ...draft, rebrickableApiKey: e.target.value })}
               placeholder="Paste your Rebrickable API key"
-              className="h-11 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 font-mono text-sm text-slate-900 focus:border-amber-500 focus:bg-white"
+              className="h-11 flex-1 rounded-xl border border-card-border bg-canvas px-3.5 font-mono text-sm text-stud-dark focus:border-lego-yellow focus:bg-surface"
             />
             <button
               type="button"
               onClick={() => setShowKey((v) => !v)}
               aria-label={showKey ? 'Hide API key' : 'Show API key'}
-              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-card-border bg-surface text-muted-gray hover:bg-canvas"
             >
               {showKey ? (
                 <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -158,10 +158,10 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
 
         {/* Gemini Vision API Key (Optional) */}
         <div className="space-y-1.5">
-          <label htmlFor={geminiKeyId} className="block text-sm font-bold text-slate-900">
+          <label htmlFor={geminiKeyId} className="block text-sm font-bold text-stud-dark">
             Gemini API Key (Optional — for AI Photo Scan)
           </label>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted-gray">
             Free tier at{' '}
             <a
               href="https://aistudio.google.com/apikey"
@@ -180,13 +180,13 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
               value={draft.geminiApiKey}
               onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
               placeholder="Paste your Gemini API key (AIza...)"
-              className="h-11 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 font-mono text-sm text-slate-900 focus:border-amber-500 focus:bg-white"
+              className="h-11 flex-1 rounded-xl border border-card-border bg-canvas px-3.5 font-mono text-sm text-stud-dark focus:border-lego-yellow focus:bg-surface"
             />
             <button
               type="button"
               onClick={() => setShowGeminiKey((v) => !v)}
               aria-label={showGeminiKey ? 'Hide Gemini API key' : 'Show Gemini API key'}
-              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-card-border bg-surface text-muted-gray hover:bg-canvas"
             >
               {showGeminiKey ? (
                 <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -199,11 +199,11 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
 
         {/* Google Sheets Webhook */}
         <div className="space-y-1.5">
-          <label htmlFor={webhookId} className="block text-sm font-bold text-slate-900">
+          <label htmlFor={webhookId} className="block text-sm font-bold text-stud-dark">
             Google Apps Script Webhook URL (Optional)
           </label>
-          <p className="text-xs text-slate-500">
-            Syncs <code className="rounded bg-slate-100 px-1">Set_ID, Part_Num, Color, Qty_Required, Qty_Found, Status, Updated_At</code>{' '}
+          <p className="text-xs text-muted-gray">
+            Syncs <code className="rounded bg-canvas px-1">Set_ID, Part_Num, Color, Qty_Required, Qty_Found, Status, Updated_At</code>{' '}
             via POST/GET.
           </p>
           <input
@@ -212,14 +212,26 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
             value={draft.sheetsWebhookUrl}
             onChange={(e) => setDraft({ ...draft, sheetsWebhookUrl: e.target.value })}
             placeholder="https://script.google.com/macros/s/.../exec"
-            className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-900 focus:border-amber-500 focus:bg-white"
+            className="h-11 w-full rounded-xl border border-card-border bg-canvas px-3.5 text-sm text-stud-dark focus:border-lego-yellow focus:bg-surface"
           />
         </div>
 
         {/* Preferences */}
-        <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+        <div className="space-y-2.5 rounded-xl border border-card-border bg-canvas p-3.5">
           <label className="flex cursor-pointer items-center justify-between gap-3">
-            <span className="text-sm font-medium text-slate-800">
+            <span className="flex items-center gap-2 text-sm font-medium text-stud-dark">
+              <Moon className="h-4 w-4 text-lego-blue" aria-hidden="true" />
+              Dark Mode
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.darkMode}
+              onChange={(e) => setDraft({ ...draft, darkMode: e.target.checked })}
+              className="h-5 w-5 rounded accent-lego-blue"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between gap-3">
+            <span className="text-sm font-medium text-stud-dark">
               Include spare parts when fetching from Rebrickable
             </span>
             <input
@@ -230,7 +242,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between gap-3">
-            <span className="text-sm font-medium text-slate-800">
+            <span className="text-sm font-medium text-stud-dark">
               Auto-sync to Google Sheets on part tap (debounced)
             </span>
             <input
@@ -243,12 +255,12 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
         </div>
 
         {/* Apps Script Helper */}
-        <details className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-          <summary className="cursor-pointer text-sm font-bold text-slate-800">
+        <details className="rounded-xl border border-card-border bg-canvas p-3.5">
+          <summary className="cursor-pointer text-sm font-bold text-stud-dark">
             Google Apps Script Template (Code.gs)
           </summary>
           <div className="mt-3 space-y-2">
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-muted-gray">
               In Google Sheets: <strong>Extensions &rarr; Apps Script</strong>, paste this code, and
               click <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: Me, Who
               has access: Anyone).
@@ -260,7 +272,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
                 setCopiedScript(true);
                 setTimeout(() => setCopiedScript(false), 2000);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-stud-dark px-3 py-1.5 text-xs font-semibold text-surface hover:opacity-90"
             >
               {copiedScript ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
@@ -272,7 +284,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
           </div>
         </details>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-card-border pt-4">
           <button
             type="button"
             onClick={async () => {
@@ -296,7 +308,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
             <button
               type="button"
               onClick={onClose}
-              className="touch-target h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              className="touch-target h-11 rounded-xl border border-card-border px-4 text-sm font-semibold text-stud-dark hover:bg-canvas"
             >
               Cancel
             </button>

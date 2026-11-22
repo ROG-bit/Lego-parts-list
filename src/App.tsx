@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Boxes, RotateCcw, Settings, Wifi, WifiOff, X } from 'lucide-react';
+import { Boxes, Moon, RotateCcw, Settings, Sun, Wifi, WifiOff, X } from 'lucide-react';
 import type { AppSettings, CloudSyncState, LegoPart, LegoSet } from './types/lego';
 import {
   consumeSetupLinkFromHash,
   deleteSetAndParts,
+  dedupeLegoParts,
   getAllSets,
   getPartsForSet,
   hydrateSettingsFromDb,
@@ -45,14 +46,37 @@ export default function App() {
   const [scanOpen, setScanOpen] = useState(false);
   const [zoomedPart, setZoomedPart] = useState<LegoPart | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const [closingToast, setClosingToast] = useState(false);
   const [syncState, setSyncState] = useState<CloudSyncState>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
   const autoSyncTimerRef = useRef<number | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const undoExitTimerRef = useRef<number | null>(null);
+  const closingToastRef = useRef(false);
   const pendingSyncSetsRef = useRef<Set<string>>(new Set());
   const autoPulledRef = useRef(false);
+
+  const closeUndoToast = () => {
+    if (closingToastRef.current) return;
+    closingToastRef.current = true;
+    setClosingToast(true);
+    if (undoTimerRef.current) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    undoExitTimerRef.current = window.setTimeout(() => {
+      setUndoToast(null);
+      setClosingToast(false);
+      closingToastRef.current = false;
+      undoExitTimerRef.current = null;
+    }, 200);
+  };
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', settings.darkMode);
+  }, [settings.darkMode]);
 
   // Hydrate settings (setup link / IndexedDB backup) & sets/parts on mount
   useEffect(() => {
@@ -122,9 +146,14 @@ export default function App() {
               qtyRequired: row.Qty_Required,
               qtyFound: Math.max(0, Math.min(row.Qty_Required, row.Qty_Found)),
               imageUrl: row.Part_Img_URL || null,
+              brickLinkPartId: row.BrickLink_Part_ID || undefined,
+              brickLinkColorId: row.BrickLink_Color_ID || undefined,
               updatedAt: now,
             });
             invBySet.set(row.Set_Num, list);
+          }
+          for (const [setId, rows] of invBySet.entries()) {
+            invBySet.set(setId, dedupeLegoParts(rows));
           }
 
           const mergedSets = [...loadedSets];
@@ -261,10 +290,11 @@ export default function App() {
   };
 
   const upsertSetWithParts = async (set: LegoSet, parts: LegoPart[]) => {
+    const deduplicatedParts = dedupeLegoParts(parts);
     await saveSet(set);
-    await savePartsForSet(set.setNum, parts);
+    await savePartsForSet(set.setNum, deduplicatedParts);
     setSets((prev) => [set, ...prev.filter((s) => s.setNum !== set.setNum)]);
-    setPartsBySet((prev) => ({ ...prev, [set.setNum]: parts }));
+    setPartsBySet((prev) => ({ ...prev, [set.setNum]: deduplicatedParts }));
     handleOpenSet(set.setNum);
   };
 
@@ -372,9 +402,14 @@ export default function App() {
         qtyRequired: row.Qty_Required,
         qtyFound: Math.max(0, Math.min(row.Qty_Required, row.Qty_Found)),
         imageUrl: row.Part_Img_URL || null,
+        brickLinkPartId: row.BrickLink_Part_ID || undefined,
+        brickLinkColorId: row.BrickLink_Color_ID || undefined,
         updatedAt: now,
       });
       invBySet.set(row.Set_Num, list);
+    }
+    for (const [setId, rows] of invBySet.entries()) {
+      invBySet.set(setId, dedupeLegoParts(rows));
     }
 
     const nextSets: LegoSet[] = [...sets];
@@ -439,6 +474,12 @@ export default function App() {
       if (undoTimerRef.current) {
         window.clearTimeout(undoTimerRef.current);
       }
+      if (undoExitTimerRef.current) {
+        window.clearTimeout(undoExitTimerRef.current);
+        undoExitTimerRef.current = null;
+      }
+      closingToastRef.current = false;
+      setClosingToast(false);
       setUndoToast({
         setId: targetSetId,
         partId,
@@ -446,7 +487,7 @@ export default function App() {
         label: `${finalPart.partNum} • ${finalPart.colorName} (${finalPart.qtyFound}/${finalPart.qtyRequired})`,
       });
       undoTimerRef.current = window.setTimeout(() => {
-        setUndoToast(null);
+        closeUndoToast();
       }, 5000);
     }
 
@@ -517,6 +558,44 @@ export default function App() {
     }
   };
 
+  const handleBatchCompleteParts = (partIds: string[]) => {
+    if (!activeSetId || partIds.length === 0) return;
+    const targetSetId = activeSetId;
+    const selectedIds = new Set(partIds);
+    const now = new Date().toISOString();
+    const currentParts = partsBySet[targetSetId] ?? [];
+    const nextParts = currentParts.map((part) =>
+      selectedIds.has(part.id)
+        ? { ...part, qtyFound: part.qtyRequired, updatedAt: now }
+        : part,
+    );
+
+    setPartsBySet((prev) => ({ ...prev, [targetSetId]: nextParts }));
+    void savePartsForSet(targetSetId, nextParts);
+
+    const targetSet = sets.find((set) => set.setNum === targetSetId);
+    let updatedSet: LegoSet | undefined;
+    if (targetSet) {
+      updatedSet = { ...targetSet, updatedAt: now };
+      setSets((prev) => prev.map((set) => (set.setNum === targetSetId ? updatedSet! : set)));
+      void saveSet(updatedSet);
+    }
+
+    if (settings.sheetsWebhookUrl.trim()) {
+      setSyncState('saved_local');
+      pendingSyncSetsRef.current.add(targetSetId);
+      if (settings.autoSyncOnChange && isOnline) {
+        if (autoSyncTimerRef.current) {
+          window.clearTimeout(autoSyncTimerRef.current);
+        }
+        const setSnapshot = updatedSet;
+        autoSyncTimerRef.current = window.setTimeout(() => {
+          void handlePushToSheets(targetSetId, setSnapshot, nextParts);
+        }, 3000);
+      }
+    }
+  };
+
   const setsWithProgress: SetWithProgress[] = useMemo(
     () =>
       sets.map((set) => {
@@ -549,7 +628,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleBackToSets}
-            className="flex items-center gap-3 text-left focus-visible:rounded-lg"
+            className="flex items-center gap-3 text-left focus-visible:rounded-lg transition-transform duration-150 active:scale-[0.96]"
           >
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lego-yellow text-stud-dark shadow-xs">
               <Boxes className="h-5 w-5" aria-hidden="true" />
@@ -585,9 +664,27 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => handleSaveSettings({ ...settings, darkMode: !settings.darkMode })}
+              aria-label={settings.darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-pressed={settings.darkMode}
+              className={`touch-target flex h-11 w-11 items-center justify-center rounded-xl border transition-transform duration-150 active:scale-[0.96] ${
+                settings.darkMode
+                  ? 'border-lego-blue/30 bg-lego-blue-tint text-lego-yellow'
+                  : 'border-card-border bg-canvas text-stud-dark hover:bg-slate-200/70'
+              }`}
+            >
+              {settings.darkMode ? (
+                <Sun className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Open settings"
-              className="touch-target inline-flex h-11 items-center gap-2 rounded-xl border border-card-border bg-canvas px-3.5 text-sm font-semibold text-stud-dark transition hover:bg-slate-200/70"
+              className="touch-target inline-flex h-11 items-center gap-2 rounded-xl border border-card-border bg-canvas px-3.5 text-sm font-semibold text-stud-dark transition-transform duration-150 hover:bg-slate-200/70 active:scale-[0.96]"
             >
               <Settings className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">Settings</span>
@@ -598,12 +695,16 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 px-4 py-5 sm:px-6 sm:py-6">
-        {!hydrated ? (
-          <div className="mx-auto max-w-6xl py-16 text-center text-sm font-medium text-muted-gray">
-            Loading local inventory...
-          </div>
-        ) : activeSet ? (
-          <PartsChecklist
+        <div
+          key={activeSet ? activeSet.setNum : 'dashboard'}
+          className="ios-view-enter"
+        >
+          {!hydrated ? (
+            <div className="mx-auto max-w-6xl py-16 text-center text-sm font-medium text-muted-gray">
+              Loading local inventory...
+            </div>
+          ) : activeSet ? (
+            <PartsChecklist
             set={activeSet}
             parts={activeParts}
             moveCompletedToBottom={settings.hideCompletedToBottom}
@@ -611,6 +712,7 @@ export default function App() {
               handleSaveSettings({ ...settings, hideCompletedToBottom: val })
             }
             onChangePartQty={handleChangePartQty}
+            onBatchCompleteParts={handleBatchCompleteParts}
             onZoomPart={(part) => setZoomedPart(part)}
             onBackToSets={handleBackToSets}
             onOpenExportModal={() => setExportOpen(true)}
@@ -620,21 +722,22 @@ export default function App() {
             onPushToSheets={() => handlePushToSheets(activeSet.setNum)}
             onPullFromSheets={() => handlePullSetFromSheets(activeSet.setNum)}
             syncMessage={syncMessage}
-          />
-        ) : (
-          <SetDashboard
-            sets={setsWithProgress}
-            onAddSetByNumber={handleAddSetByNumber}
-            onImportFile={handleImportFile}
-            onLoadSampleSet={handleLoadSampleSet}
-            onPullAllFromCloud={handlePullAllFromCloud}
-            onOpenSet={handleOpenSet}
-            onDeleteSet={handleDeleteSet}
-            hasApiKey={Boolean(settings.rebrickableApiKey.trim())}
-            hasWebhook={Boolean(settings.sheetsWebhookUrl.trim())}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        )}
+            />
+          ) : (
+            <SetDashboard
+              sets={setsWithProgress}
+              onAddSetByNumber={handleAddSetByNumber}
+              onImportFile={handleImportFile}
+              onLoadSampleSet={handleLoadSampleSet}
+              onPullAllFromCloud={handlePullAllFromCloud}
+              onOpenSet={handleOpenSet}
+              onDeleteSet={handleDeleteSet}
+              hasApiKey={Boolean(settings.rebrickableApiKey.trim())}
+              hasWebhook={Boolean(settings.sheetsWebhookUrl.trim())}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          )}
+        </div>
       </main>
 
       {/* Modals */}
@@ -660,15 +763,14 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-stud-dark/15 bg-stud-dark px-4 py-2.5 text-sm font-semibold text-white shadow-xl"
+          className={`${closingToast ? 'ios-toast-down' : 'ios-toast-up'} fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-card-border bg-surface px-4 py-2.5 text-sm font-semibold text-stud-dark shadow-xl`}
         >
           <span className="truncate max-w-[55dvw]">{undoToast.label}</span>
           <button
             type="button"
             onClick={() => {
               applyPartQtyChange(undoToast.setId, undoToast.partId, undoToast.prevQty, false);
-              setUndoToast(null);
-              if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+              closeUndoToast();
             }}
             className="inline-flex items-center gap-1 rounded-lg bg-lego-yellow px-3 py-1.5 text-xs font-extrabold text-stud-dark hover:bg-lego-yellow/90"
           >
@@ -678,11 +780,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setUndoToast(null);
-              if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+              closeUndoToast();
             }}
             aria-label="Dismiss undo notification"
-            className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-1 text-muted-gray hover:bg-canvas hover:text-stud-dark"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

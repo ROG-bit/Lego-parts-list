@@ -18,11 +18,17 @@ interface RebrickablePartItem {
     name: string;
     part_url: string;
     part_img_url: string | null;
+    external_ids?: {
+      BrickLink?: string[];
+    };
   };
   color: {
     id: number;
     name: string;
     rgb: string;
+    external_ids?: {
+      BrickLink?: string[];
+    };
   };
   quantity: number;
   is_spare: boolean;
@@ -103,10 +109,11 @@ export async function fetchSetFromRebrickable(
         continue;
       }
 
-      const key = `${item.part.part_num}__${item.color.id}${item.is_spare ? '__spare' : ''}`;
+      const key = `${item.part.part_num}__${item.color.id}`;
       const existing = partMap.get(key);
       if (existing) {
         existing.qtyRequired += item.quantity;
+        existing.isSpare = existing.isSpare === true && item.is_spare;
       } else {
         partMap.set(key, {
           id: key,
@@ -121,6 +128,8 @@ export async function fetchSetFromRebrickable(
           imageUrl: item.part.part_img_url,
           partUrl: item.part.part_url,
           isSpare: item.is_spare,
+          brickLinkPartId: item.part.external_ids?.BrickLink?.[0],
+          brickLinkColorId: item.color.external_ids?.BrickLink?.[0],
           updatedAt: now,
         });
       }

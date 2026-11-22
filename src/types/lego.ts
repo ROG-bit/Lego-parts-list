@@ -19,6 +19,8 @@ export interface LegoPart {
   imageUrl: string | null;
   partUrl?: string;
   isSpare?: boolean;
+  brickLinkPartId?: string;
+  brickLinkColorId?: string;
   updatedAt: string;
 }
 
@@ -42,6 +44,7 @@ export interface AppSettings {
   autoSyncOnChange: boolean;
   hideCompletedToBottom: boolean;
   includeSpareParts: boolean;
+  darkMode: boolean;
 }
 
 /** Tab 1 (`Sets`) schema in LEGO_Inventory_DB */
@@ -67,6 +70,8 @@ export interface SheetInventoryRow {
   Qty_Required: number;
   Qty_Found: number;
   Is_Complete: boolean;
+  BrickLink_Part_ID?: string;
+  BrickLink_Color_ID?: string;
 }
 
 export interface SyncResult {

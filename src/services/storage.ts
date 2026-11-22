@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSyncOnChange: false,
   hideCompletedToBottom: true,
   includeSpareParts: false,
+  darkMode: false,
 };
 
 export function loadSettings(): AppSettings {
@@ -90,6 +91,7 @@ export function buildSetupLink(settings: AppSettings): string {
     s: settings.sheetsWebhookUrl.trim(),
     a: settings.autoSyncOnChange,
     p: settings.includeSpareParts,
+    d: settings.darkMode,
   };
   const encoded = toBase64Url(JSON.stringify(payload));
   return `${window.location.origin}${window.location.pathname}#setup=${encoded}`;
@@ -106,6 +108,7 @@ export function consumeSetupLinkFromHash(): Partial<AppSettings> | null {
       s?: string;
       a?: boolean;
       p?: boolean;
+      d?: boolean;
     };
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     return {
@@ -114,6 +117,7 @@ export function consumeSetupLinkFromHash(): Partial<AppSettings> | null {
       ...(typeof parsed.s === 'string' ? { sheetsWebhookUrl: parsed.s } : {}),
       ...(typeof parsed.a === 'boolean' ? { autoSyncOnChange: parsed.a } : {}),
       ...(typeof parsed.p === 'boolean' ? { includeSpareParts: parsed.p } : {}),
+      ...(typeof parsed.d === 'boolean' ? { darkMode: parsed.d } : {}),
     };
   } catch {
     return null;
@@ -200,20 +204,43 @@ export async function saveSet(set: LegoSet): Promise<void> {
   }
 }
 
+export function dedupeLegoParts(parts: LegoPart[]): LegoPart[] {
+  const deduplicated = new Map<string, LegoPart>();
+
+  for (const part of parts) {
+    const key = `${part.partNum.trim().toLowerCase()}__${part.colorName.trim().toLowerCase()}`;
+    const existing = deduplicated.get(key);
+    if (existing) {
+      existing.qtyRequired = Math.max(existing.qtyRequired, part.qtyRequired);
+      existing.qtyFound = Math.max(existing.qtyFound, part.qtyFound);
+      existing.updatedAt =
+        part.updatedAt > existing.updatedAt ? part.updatedAt : existing.updatedAt;
+      if (!existing.imageUrl && part.imageUrl) existing.imageUrl = part.imageUrl;
+      if (!existing.partUrl && part.partUrl) existing.partUrl = part.partUrl;
+      existing.isSpare = existing.isSpare === true && part.isSpare === true;
+    } else {
+      deduplicated.set(key, { ...part });
+    }
+  }
+
+  return Array.from(deduplicated.values());
+}
+
 export async function getPartsForSet(setId: string): Promise<LegoPart[]> {
   try {
     const db = await openDb();
-    return await new Promise((resolve, reject) => {
+    const parts = await new Promise<LegoPart[]>((resolve, reject) => {
       const tx = db.transaction(STORE_PARTS, 'readonly');
       const index = tx.objectStore(STORE_PARTS).index('by_set');
       const req = index.getAll(IDBKeyRange.only(setId));
-      req.onsuccess = () => resolve((req.result as LegoPart[]) ?? []);
+      req.onsuccess = () => resolve(dedupeLegoParts((req.result as LegoPart[]) ?? []));
       req.onerror = () => reject(req.error);
     });
+    return parts;
   } catch {
     try {
       const raw = localStorage.getItem(`${FALLBACK_PARTS_KEY}_${setId}`);
-      return raw ? (JSON.parse(raw) as LegoPart[]) : [];
+      return raw ? dedupeLegoParts(JSON.parse(raw) as LegoPart[]) : [];
     } catch {
       return [];
     }
@@ -221,6 +248,7 @@ export async function getPartsForSet(setId: string): Promise<LegoPart[]> {
 }
 
 export async function savePartsForSet(setId: string, parts: LegoPart[]): Promise<void> {
+  const deduplicatedParts = dedupeLegoParts(parts);
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -235,7 +263,7 @@ export async function savePartsForSet(setId: string, parts: LegoPart[]): Promise
           store.delete(cursor.primaryKey);
           cursor.continue();
         } else {
-          for (const part of parts) {
+          for (const part of deduplicatedParts) {
             store.put(part);
           }
         }
@@ -245,7 +273,10 @@ export async function savePartsForSet(setId: string, parts: LegoPart[]): Promise
       tx.onerror = () => reject(tx.error);
     });
   } catch {
-    localStorage.setItem(`${FALLBACK_PARTS_KEY}_${setId}`, JSON.stringify(parts));
+    localStorage.setItem(
+      `${FALLBACK_PARTS_KEY}_${setId}`,
+      JSON.stringify(deduplicatedParts),
+    );
   }
 }
 

@@ -205,23 +205,23 @@ export function SetDashboard({
       {/* Saved Sets Grid */}
       <section aria-labelledby="saved-sets-heading" className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 id="saved-sets-heading" className="text-lg font-bold text-slate-900">
+          <h2 id="saved-sets-heading" className="text-lg font-bold text-stud-dark">
             Your Saved Sets ({sets.length})
           </h2>
         </div>
 
         {sets.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-14 text-center">
-            <Boxes className="mb-3 h-12 w-12 text-slate-400" aria-hidden="true" />
-            <h3 className="text-base font-bold text-slate-800">No LEGO sets yet</h3>
-            <p className="mt-1 max-w-md text-sm text-slate-500">
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-card-border bg-surface px-6 py-14 text-center">
+            <Boxes className="mb-3 h-12 w-12 text-muted-gray" aria-hidden="true" />
+            <h3 className="text-base font-bold text-stud-dark">No LEGO sets yet</h3>
+            <p className="mt-1 max-w-md text-sm text-muted-gray">
               Enter a Rebrickable set number above, import a custom CSV/JSON parts list, or load the
               demo set to start checking off pieces.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {sets.map(({ set, totalRequired, totalFound }) => {
+            {sets.map(({ set, totalRequired, totalFound }, index) => {
               const pct = totalRequired > 0 ? Math.round((totalFound / totalRequired) * 100) : 0;
               const isComplete = totalRequired > 0 && totalFound >= totalRequired;
               const isConfirming = confirmDeleteId === set.setNum;
@@ -229,11 +229,15 @@ export function SetDashboard({
               return (
                 <article
                   key={set.setNum}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-slate-300"
+                  className="flex flex-col justify-between rounded-2xl border border-card-border bg-surface p-4 shadow-sm transition-transform duration-200 ease-out hover:border-muted-gray/50 active:scale-[0.98]"
+                  style={{
+                    animation: 'iosCardStagger 320ms var(--ease-ios-spring) backwards',
+                    animationDelay: `${Math.min(index * 18, 240)}ms`,
+                  }}
                 >
                   <div>
                     <div className="flex items-start gap-3.5">
-                      <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 p-1.5">
+                      <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-canvas p-1.5">
                         {set.imageUrl ? (
                           <img
                             src={set.imageUrl}
@@ -242,20 +246,20 @@ export function SetDashboard({
                             className="h-full w-full object-contain"
                           />
                         ) : (
-                          <Boxes className="h-8 w-8 text-slate-400" aria-hidden="true" />
+                          <Boxes className="h-8 w-8 text-muted-gray" aria-hidden="true" />
                         )}
                       </div>
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                          <span className="rounded-md bg-stud-dark px-2 py-0.5 font-mono text-xs font-bold text-surface">
                             {set.setNum}
                           </span>
                           {set.year && (
-                            <span className="text-xs font-medium text-slate-500">{set.year}</span>
+                            <span className="text-xs font-medium text-muted-gray">{set.year}</span>
                           )}
                         </div>
-                        <h3 className="mt-1 line-clamp-2 text-base font-bold leading-snug text-slate-900">
+                        <h3 className="mt-1 line-clamp-2 text-base font-bold leading-snug text-stud-dark">
                           {set.name}
                         </h3>
                       </div>
@@ -273,7 +277,7 @@ export function SetDashboard({
                       </div>
                       <div className="h-3 w-full overflow-hidden rounded-full bg-canvas p-0.5 ring-1 ring-card-border">
                         <div
-                          className={`h-full rounded-full transition-all duration-300 ${
+                          className={`h-full rounded-full transition-[width,background-color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                             isComplete ? 'bg-baseplate-green' : 'bg-lego-blue'
                           }`}
                           style={{ width: `${pct}%` }}
@@ -288,7 +292,7 @@ export function SetDashboard({
                       <button
                         type="button"
                         onClick={() => onOpenSet(set.setNum)}
-                        className="btn-brick-blue touch-target inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold"
+                        className="btn-brick-blue touch-target inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold transition-transform duration-200 active:scale-[0.98]"
                       >
                         <span>Open Checklist</span>
                         <ArrowRight className="h-4 w-4" aria-hidden="true" />

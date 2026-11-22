@@ -3,7 +3,7 @@
  *
  * Sheet Tabs (created automatically on first sync):
  *   1. Sets:      Set_Num | Set_Name | Set_Img_URL | Total_Parts | Found_Parts | Status | Last_Updated
- *   2. Inventory: Record_ID | Set_Num | Part_Num | Part_Name | Color_Name | Color_Hex | Part_Img_URL | Qty_Required | Qty_Found | Is_Complete
+ *   2. Inventory: Record_ID | Set_Num | Part_Num | Part_Name | Color_Name | Color_Hex | Part_Img_URL | Qty_Required | Qty_Found | Is_Complete | BrickLink_Part_ID | BrickLink_Color_ID
  *
  * Deployment:
  *   Extensions -> Apps Script -> Paste this file -> Deploy -> New deployment -> Web app
@@ -34,6 +34,8 @@ const INVENTORY_HEADERS = [
   'Qty_Required',
   'Qty_Found',
   'Is_Complete',
+  'BrickLink_Part_ID',
+  'BrickLink_Color_ID',
 ];
 
 function getOrCreateSheet_(name, headers) {
@@ -45,6 +47,13 @@ function getOrCreateSheet_(name, headers) {
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(headers);
     sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() >= 1) {
+    const headerRange = sheet.getRange(1, 1, 1, headers.length);
+    const existingHeaderCount = headerRange.getValues()[0].filter((value) => String(value).trim()).length;
+    if (existingHeaderCount < headers.length) {
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      sheet.setFrozenRows(1);
+    }
   }
   return sheet;
 }
@@ -103,6 +112,8 @@ function doGet(e) {
             Qty_Required: Number(row[7] || 0),
             Qty_Found: Number(row[8] || 0),
             Is_Complete: row[9] === true || String(row[9]).toUpperCase() === 'TRUE',
+            BrickLink_Part_ID: String(row[10] || ''),
+            BrickLink_Color_ID: String(row[11] || ''),
           });
         }
       }
@@ -196,6 +207,8 @@ function doPost(e) {
           Number(r.Qty_Required || 0),
           Number(r.Qty_Found || 0),
           Boolean(r.Is_Complete),
+          r.BrickLink_Part_ID || '',
+          r.BrickLink_Color_ID || '',
         ];
 
         const existingRow = rowIndexById.get(String(r.Record_ID));
