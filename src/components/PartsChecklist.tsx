@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Boxes,
+  Camera,
   CheckCircle2,
   CloudDownload,
   CloudUpload,
@@ -22,6 +23,7 @@ interface PartsChecklistProps {
   onChangePartQty: (partId: string, nextQty: number) => void;
   onBackToSets: () => void;
   onOpenExportModal: () => void;
+  onOpenScanModal: () => void;
   hasWebhook: boolean;
   syncState: CloudSyncState;
   onPushToSheets: () => Promise<void>;
@@ -37,6 +39,7 @@ export function PartsChecklist({
   onChangePartQty,
   onBackToSets,
   onOpenExportModal,
+  onOpenScanModal,
   hasWebhook,
   syncState,
   onPushToSheets,
@@ -226,6 +229,15 @@ export function PartsChecklist({
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              onClick={onOpenScanModal}
+              className="btn-brick-yellow touch-target inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-bold"
+            >
+              <Camera className="h-4 w-4" aria-hidden="true" />
+              <span>Scan Parts</span>
+            </button>
 
             <button
               type="button"

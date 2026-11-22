@@ -19,6 +19,7 @@ import { pullFromSheets, pushSetToSheets } from './services/sheetsSync';
 import { computeSetProgress, SetDashboard, type SetWithProgress } from './components/SetDashboard';
 import { PartsChecklist } from './components/PartsChecklist';
 import { ExportMissingModal } from './components/ExportMissingModal';
+import { ScanPartsModal } from './components/ScanPartsModal';
 import { SettingsModal } from './components/SettingsModal';
 
 export default function App() {
@@ -31,6 +32,7 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const [syncState, setSyncState] = useState<CloudSyncState>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -317,6 +319,42 @@ export default function App() {
     }
   };
 
+  const handleBatchIncrementParts = (updates: Array<{ partId: string; addQty: number }>) => {
+    if (!activeSetId || updates.length === 0) return;
+    const currentParts = partsBySet[activeSetId] ?? [];
+    const addMap = new Map<string, number>();
+    for (const u of updates) {
+      addMap.set(u.partId, (addMap.get(u.partId) ?? 0) + u.addQty);
+    }
+
+    const now = new Date().toISOString();
+    const nextParts = currentParts.map((p) => {
+      const add = addMap.get(p.id);
+      if (!add) return p;
+      const clamped = Math.max(0, Math.min(p.qtyRequired, p.qtyFound + add));
+      return { ...p, qtyFound: clamped, updatedAt: now };
+    });
+
+    setPartsBySet((prev) => ({ ...prev, [activeSetId]: nextParts }));
+    void savePartsForSet(activeSetId, nextParts);
+
+    const targetSet = sets.find((s) => s.setNum === activeSetId);
+    let updatedSet: LegoSet | undefined;
+    if (targetSet) {
+      updatedSet = { ...targetSet, updatedAt: now };
+      setSets((prev) => prev.map((s) => (s.setNum === activeSetId ? updatedSet! : s)));
+      void saveSet(updatedSet);
+    }
+
+    if (settings.sheetsWebhookUrl.trim()) {
+      setSyncState('saved_local');
+      pendingSyncSetsRef.current.add(activeSetId);
+      if (settings.autoSyncOnChange && isOnline) {
+        void handlePushToSheets(activeSetId, updatedSet, nextParts);
+      }
+    }
+  };
+
   const setsWithProgress: SetWithProgress[] = useMemo(
     () =>
       sets.map((set) => {
@@ -408,6 +446,7 @@ export default function App() {
             onChangePartQty={handleChangePartQty}
             onBackToSets={handleBackToSets}
             onOpenExportModal={() => setExportOpen(true)}
+            onOpenScanModal={() => setScanOpen(true)}
             hasWebhook={Boolean(settings.sheetsWebhookUrl.trim())}
             syncState={syncState}
             onPushToSheets={() => handlePushToSheets(activeSet.setNum)}
@@ -445,6 +484,18 @@ export default function App() {
         set={activeSet}
         parts={activeParts}
       />
+
+      {activeSet && (
+        <ScanPartsModal
+          open={scanOpen}
+          onClose={() => setScanOpen(false)}
+          setNum={activeSet.setNum}
+          parts={activeParts}
+          geminiApiKey={settings.geminiApiKey}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onConfirmMatches={handleBatchIncrementParts}
+        />
+      )}
     </div>
   );
 }

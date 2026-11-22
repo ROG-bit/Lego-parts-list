@@ -12,6 +12,7 @@ const STORE_PARTS = 'parts';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   rebrickableApiKey: '',
+  geminiApiKey: '',
   sheetsWebhookUrl: '',
   autoSyncOnChange: false,
   hideCompletedToBottom: true,

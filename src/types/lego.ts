@@ -37,6 +37,7 @@ export interface LegoSet {
 
 export interface AppSettings {
   rebrickableApiKey: string;
+  geminiApiKey: string;
   sheetsWebhookUrl: string;
   autoSyncOnChange: boolean;
   hideCompletedToBottom: boolean;

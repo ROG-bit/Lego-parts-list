@@ -79,9 +79,11 @@ function doPost(e) {
 export function SettingsModal({ open, onClose, settings, onSave }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [showKey, setShowKey] = useState(false);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
 
   const apiKeyId = useId();
+  const geminiKeyId = useId();
   const webhookId = useId();
 
   const handleSubmit = (e: FormEvent) => {
@@ -89,6 +91,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
     onSave({
       ...draft,
       rebrickableApiKey: draft.rebrickableApiKey.trim(),
+      geminiApiKey: draft.geminiApiKey.trim(),
       sheetsWebhookUrl: draft.sheetsWebhookUrl.trim(),
     });
     onClose();
@@ -135,6 +138,47 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
               className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
             >
               {showKey ? (
+                <EyeOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Eye className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Gemini Vision API Key (Optional) */}
+        <div className="space-y-1.5">
+          <label htmlFor={geminiKeyId} className="block text-sm font-bold text-slate-900">
+            Gemini API Key (Optional — for AI Photo Scan)
+          </label>
+          <p className="text-xs text-slate-500">
+            Free tier at{' '}
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-amber-700 underline"
+            >
+              aistudio.google.com/apikey
+            </a>{' '}
+            to recognize parts from camera photos.
+          </p>
+          <div className="flex gap-2">
+            <input
+              id={geminiKeyId}
+              type={showGeminiKey ? 'text' : 'password'}
+              value={draft.geminiApiKey}
+              onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
+              placeholder="Paste your Gemini API key (AIza...)"
+              className="h-11 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 font-mono text-sm text-slate-900 focus:border-amber-500 focus:bg-white"
+            />
+            <button
+              type="button"
+              onClick={() => setShowGeminiKey((v) => !v)}
+              aria-label={showGeminiKey ? 'Hide Gemini API key' : 'Show Gemini API key'}
+              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+            >
+              {showGeminiKey ? (
                 <EyeOff className="h-4 w-4" aria-hidden="true" />
               ) : (
                 <Eye className="h-4 w-4" aria-hidden="true" />
