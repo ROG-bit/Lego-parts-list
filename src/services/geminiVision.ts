@@ -129,35 +129,46 @@ export async function recognizeLegoPartsInImage(
     JSON.stringify(candidateList),
   ].join('\n');
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-    key,
-  )}`;
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            {
-              inline_data: {
-                mime_type: mimeType,
-                data: base64Image,
-              },
+  const FLASH_MODELS = ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+  const requestBody = JSON.stringify({
+    contents: [
+      {
+        parts: [
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: base64Image,
             },
-            { text: prompt },
-          ],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseJsonSchema: RESPONSE_SCHEMA,
+          },
+          { text: prompt },
+        ],
       },
-    }),
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseJsonSchema: RESPONSE_SCHEMA,
+    },
   });
 
-  if (response.status === 400 || response.status === 401 || response.status === 403) {
+  let response: Response | null = null;
+  for (const model of FLASH_MODELS) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+      key,
+    )}`;
+    const attempt = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: requestBody,
+    });
+    response = attempt;
+    if (attempt.status !== 404) break;
+  }
+
+  if (!response) {
+    throw new Error('Could not reach Gemini API.');
+  }
+
+  if (response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404) {
     const errText = await response.text();
     throw new Error(`Gemini API rejected the request (${response.status}): ${errText.slice(0, 180)}`);
   }
@@ -165,7 +176,8 @@ export async function recognizeLegoPartsInImage(
     throw new Error('Gemini API rate limit reached. Wait a few seconds and try again.');
   }
   if (!response.ok) {
-    throw new Error(`Gemini API error (${response.status}).`);
+    const errText = await response.text();
+    throw new Error(`Gemini API error (${response.status}): ${errText.slice(0, 180)}`);
   }
 
   const data = (await response.json()) as {
