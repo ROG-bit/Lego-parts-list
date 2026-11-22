@@ -150,18 +150,47 @@ export async function recognizeLegoPartsInImage(
     },
   });
 
-  let response: Response | null = null;
-  for (const model of FLASH_MODELS) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+  const callModel = (modelName: string) => {
+    const cleanModel = modelName.replace(/^models\//, '');
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${encodeURIComponent(
       key,
     )}`;
-    const attempt = await fetch(endpoint, {
+    return fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: requestBody,
     });
+  };
+
+  let response: Response | null = null;
+  for (const model of FLASH_MODELS) {
+    const attempt = await callModel(model);
     response = attempt;
     if (attempt.status !== 404) break;
+  }
+
+  // If all preset names returned 404, query ListModels for an active Flash model on this key
+  if (response?.status === 404) {
+    const listRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+    );
+    if (listRes.ok) {
+      const listData = (await listRes.json()) as {
+        models?: Array<{ name: string; supportedGenerationMethods?: string[] }>;
+      };
+      const candidate = (listData.models ?? []).find(
+        (m) =>
+          m.supportedGenerationMethods?.includes('generateContent') &&
+          m.name.includes('gemini') &&
+          m.name.includes('flash') &&
+          !m.name.includes('tts') &&
+          !m.name.includes('image') &&
+          !m.name.includes('live'),
+      );
+      if (candidate) {
+        response = await callModel(candidate.name);
+      }
+    }
   }
 
   if (!response) {
