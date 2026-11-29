@@ -37,6 +37,14 @@ export interface LegoSet {
   lastSyncedAt?: string;
 }
 
+export interface RebrickableSetSearchResult {
+  setNum: string;
+  name: string;
+  year: number;
+  numParts: number;
+  imageUrl: string | null;
+}
+
 export interface AppSettings {
   rebrickableApiKey: string;
   geminiApiKey: string;

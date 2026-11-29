@@ -1,4 +1,4 @@
-import type { LegoPart, LegoSet } from '../types/lego';
+import type { LegoPart, LegoSet, RebrickableSetSearchResult } from '../types/lego';
 
 const API_BASE = 'https://rebrickable.com/api/v3/lego';
 
@@ -40,6 +40,12 @@ interface RebrickablePartsResponse {
   results: RebrickablePartItem[];
 }
 
+interface RebrickableSetsResponse {
+  count: number;
+  next: string | null;
+  results: RebrickableSetResponse[];
+}
+
 /**
  * Normalizes a LEGO set number: trims whitespace and appends `-1` if no variant suffix is present.
  * Example: "77242" -> "77242-1", "77242-1" -> "77242-1".
@@ -48,6 +54,10 @@ export function normalizeSetNumber(raw: string): string {
   const cleaned = raw.trim().replace(/\s+/g, '');
   if (!cleaned) return '';
   return cleaned.includes('-') ? cleaned : `${cleaned}-1`;
+}
+
+export function isLikelySetNumber(query: string): boolean {
+  return /^\d{3,7}(-\d+)?$/.test(query.trim());
 }
 
 async function rebrickableFetch<T>(url: string, apiKey: string): Promise<T> {
@@ -72,6 +82,28 @@ async function rebrickableFetch<T>(url: string, apiKey: string): Promise<T> {
   }
 
   return (await response.json()) as T;
+}
+
+export async function searchSetsOnRebrickable(
+  query: string,
+  apiKey: string,
+): Promise<RebrickableSetSearchResult[]> {
+  if (!apiKey.trim()) {
+    throw new Error('Please add your Rebrickable API key in Settings, or import a JSON/CSV file.');
+  }
+
+  const response = await rebrickableFetch<RebrickableSetsResponse>(
+    `${API_BASE}/sets/?search=${encodeURIComponent(query.trim())}&page_size=12&ordering=-year`,
+    apiKey,
+  );
+
+  return response.results.map((item) => ({
+    setNum: item.set_num,
+    name: item.name,
+    year: item.year,
+    numParts: item.num_parts,
+    imageUrl: item.set_img_url,
+  }));
 }
 
 export async function fetchSetFromRebrickable(

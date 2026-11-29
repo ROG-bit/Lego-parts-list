@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   Boxes,
@@ -8,8 +8,10 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
-import type { LegoPart, LegoSet } from '../types/lego';
+import type { LegoPart, LegoSet, RebrickableSetSearchResult } from '../types/lego';
+import { isLikelySetNumber } from '../services/rebrickable';
 
 export interface SetWithProgress {
   set: LegoSet;
@@ -20,6 +22,7 @@ export interface SetWithProgress {
 interface SetDashboardProps {
   sets: SetWithProgress[];
   onAddSetByNumber: (setNum: string) => Promise<void>;
+  onSearchSets: (query: string) => Promise<RebrickableSetSearchResult[]>;
   onImportFile: (file: File) => Promise<void>;
   onLoadSampleSet: () => Promise<void>;
   onPullAllFromCloud: () => Promise<void>;
@@ -33,6 +36,7 @@ interface SetDashboardProps {
 export function SetDashboard({
   sets,
   onAddSetByNumber,
+  onSearchSets,
   onImportFile,
   onLoadSampleSet,
   onPullAllFromCloud,
@@ -45,6 +49,10 @@ export function SetDashboard({
   const [setInput, setSetInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [searchResults, setSearchResults] = useState<RebrickableSetSearchResult[]>([]);
+  const [searchedQuery, setSearchedQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [addingSetNum, setAddingSetNum] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [alsoDeleteCloud, setAlsoDeleteCloud] = useState(false);
 
@@ -52,17 +60,103 @@ export function SetDashboard({
   const setInputId = useId();
   const hintId = useId();
 
+  useEffect(() => {
+    const query = setInput.trim();
+    if (query.length < 2 || isLikelySetNumber(query)) {
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timeoutId = window.setTimeout(() => {
+      setSearching(true);
+      void onSearchSets(query)
+        .then((results) => {
+          if (cancelled) return;
+          setSearchResults(results);
+          setSearchedQuery(query);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setSearchResults([]);
+          setError(err instanceof Error ? err.message : 'Failed to search for sets.');
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [onSearchSets, setInput]);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!setInput.trim()) return;
+    const query = setInput.trim();
+    if (!query) return;
     setError(null);
     setLoading(true);
     try {
-      await onAddSetByNumber(setInput);
+      if (isLikelySetNumber(query)) {
+        setSearchResults([]);
+        setSearchedQuery('');
+        try {
+          await onAddSetByNumber(query);
+          setSetInput('');
+        } catch (err) {
+          const isNotFound =
+            err instanceof Error && (/\b404\b/i.test(err.message) || /not found/i.test(err.message));
+          if (!isNotFound) throw err;
+
+          await showSearchResults(query);
+        }
+      } else if (searchedQuery === query) {
+        await handleSearchResults(query, searchResults);
+      } else {
+        await showSearchResults(query);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load set.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const showSearchResults = async (query: string) => {
+    const results = await onSearchSets(query);
+    setSearchedQuery(query);
+    await handleSearchResults(query, results);
+  };
+
+  const handleSearchResults = async (
+    query: string,
+    results: RebrickableSetSearchResult[],
+  ) => {
+    if (results.length === 0) {
+      setError(`No LEGO sets found matching "${query}". Try a different keyword or set number.`);
+    } else if (results.length === 1) {
+      await onAddSetByNumber(results[0].setNum);
+      setSetInput('');
+    } else {
+      setSearchResults(results);
+    }
+  };
+
+  const handleAddSearchResult = async (result: RebrickableSetSearchResult) => {
+    setError(null);
+    setLoading(true);
+    setAddingSetNum(result.setNum);
+    try {
+      await onAddSetByNumber(result.setNum);
+      setSearchResults([]);
+      setSearchedQuery('');
       setSetInput('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load set.');
     } finally {
+      setAddingSetNum(null);
       setLoading(false);
     }
   };
@@ -89,10 +183,11 @@ export function SetDashboard({
           <form onSubmit={handleSubmit} className="flex-1 space-y-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <label htmlFor={setInputId} className="text-base font-bold text-stud-dark">
-                Add LEGO Set by Number
+                Add LEGO Set by Number or Keyword
               </label>
               <span id={hintId} className="text-xs text-muted-gray">
-                Auto-appends <code className="rounded bg-canvas px-1 py-0.5 font-mono">-1</code> if omitted (e.g.,{' '}
+                Set numbers without a variant automatically use{' '}
+                <code className="rounded bg-canvas px-1 py-0.5 font-mono">-1</code> (e.g.,{' '}
                 <code className="rounded bg-canvas px-1 py-0.5 font-mono">77242</code>)
               </span>
             </div>
@@ -103,17 +198,22 @@ export function SetDashboard({
                 type="text"
                 inputMode="text"
                 value={setInput}
-                onChange={(e) => setSetInput(e.target.value)}
+                onChange={(e) => {
+                  setSetInput(e.target.value);
+                  setSearchResults([]);
+                  setSearchedQuery('');
+                  setError(null);
+                }}
                 aria-describedby={hintId}
-                placeholder="e.g. 77242 or 75192-1"
+                placeholder="e.g. 77242, 75192-1, or F1 Ferrari"
                 className="h-12 flex-1 rounded-xl border border-card-border bg-canvas px-4 text-base font-semibold text-stud-dark placeholder:text-muted-gray focus:border-lego-blue focus:bg-surface"
               />
               <button
                 type="submit"
-                disabled={loading || !setInput.trim()}
+                disabled={loading || searching || !setInput.trim()}
                 className="btn-brick-blue touch-target inline-flex h-12 items-center justify-center gap-2 rounded-xl px-5 text-base font-bold disabled:opacity-50"
               >
-                {loading ? (
+                {loading || searching ? (
                   <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
                 ) : (
                   <Plus className="h-5 w-5" aria-hidden="true" />
@@ -174,6 +274,75 @@ export function SetDashboard({
             )}
           </div>
         </div>
+
+        {(searching || searchedQuery === setInput.trim()) && (
+          <div className="mt-5 border-t border-card-border pt-4">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-sm font-bold text-stud-dark">
+                {searching ? 'Searching sets...' : `Suggested sets (${searchResults.length})`}
+              </h2>
+              {!searching && (
+                <button
+                  type="button"
+                  onClick={() => {
+                      setSearchResults([]);
+                      setSearchedQuery('');
+                  }}
+                  className="touch-target inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-muted-gray transition hover:bg-canvas hover:text-stud-dark"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+            {searchResults.length > 0 ? (
+              <div className="flex max-h-[420px] flex-col gap-2 overflow-y-auto pr-1">
+                {searchResults.map((result) => (
+                  <button
+                  type="button"
+                  key={result.setNum}
+                  onClick={() => void handleAddSearchResult(result)}
+                  disabled={loading}
+                  className="touch-target flex min-w-0 items-center gap-3 rounded-xl border border-card-border bg-surface p-3 text-left transition hover:border-lego-blue/40 hover:bg-canvas disabled:opacity-60"
+                  >
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1.5">
+                        {addingSetNum === result.setNum ? (
+                          <Loader2 className="h-7 w-7 animate-spin text-lego-blue" aria-hidden="true" />
+                        ) : result.imageUrl ? (
+                          <img
+                            src={result.imageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <Boxes className="h-7 w-7 text-muted-gray" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-stud-dark px-2 py-0.5 font-mono text-xs text-surface">
+                            {result.setNum}
+                          </span>
+                          <span className="text-xs text-muted-gray">
+                            {result.year} · {result.numParts} pcs
+                          </span>
+                        </div>
+                        <span className="mt-1 block line-clamp-2 text-sm font-bold text-stud-dark">
+                        {result.name}
+                        </span>
+                    </div>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-muted-gray" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            ) : !searching ? (
+              <p className="rounded-xl border border-card-border bg-canvas px-4 py-3 text-sm text-muted-gray">
+                No LEGO sets found matching "{searchedQuery}".
+              </p>
+            ) : null}
+          </div>
+        )}
 
         {!hasApiKey && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-lego-yellow-dark/40 bg-lego-yellow/20 px-4 py-3 text-sm text-stud-dark">

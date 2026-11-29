@@ -16,7 +16,11 @@ import {
   saveSettings,
   updatePartInSet,
 } from './services/storage';
-import { createSampleSet, fetchSetFromRebrickable } from './services/rebrickable';
+import {
+  createSampleSet,
+  fetchSetFromRebrickable,
+  searchSetsOnRebrickable,
+} from './services/rebrickable';
 import { parseCustomPartsFile } from './services/importExport';
 import { deleteSetFromSheets, pullFromSheets, pushSetToSheets } from './services/sheetsSync';
 import { computeSetProgress, SetDashboard, type SetWithProgress } from './components/SetDashboard';
@@ -306,6 +310,11 @@ export default function App() {
     );
     await upsertSetWithParts(set, parts);
   };
+
+  const handleSearchSets = useCallback(
+    (query: string) => searchSetsOnRebrickable(query, settings.rebrickableApiKey),
+    [settings.rebrickableApiKey],
+  );
 
   const handleImportFile = async (file: File) => {
     const text = await file.text();
@@ -727,6 +736,7 @@ export default function App() {
             <SetDashboard
               sets={setsWithProgress}
               onAddSetByNumber={handleAddSetByNumber}
+              onSearchSets={handleSearchSets}
               onImportFile={handleImportFile}
               onLoadSampleSet={handleLoadSampleSet}
               onPullAllFromCloud={handlePullAllFromCloud}
