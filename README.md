@@ -3,7 +3,7 @@
 A fast, tablet-first, offline-capable Progressive Web App (PWA) for checking off physical LEGO parts against a set's official inventory and exporting missing pieces to order online.
 
 ## Features
-- **Set Dashboard:** Add sets by Rebrickable set number (auto-appends `-1` if omitted), import custom JSON/CSV part lists, or load a built-in demo set.
+- **Set Dashboard:** Add sets by Rebrickable set number (auto-appends `-1` if omitted) and fetch the complete inventory, including minifigure parts; import custom JSON/CSV part lists, or load a built-in demo set.
 - **Tablet-Optimized Checklist Grid:** Large touch targets (`+1`, `-1`, and `Mark All`), color swatches, high-res part images, and visual dimming/sorting for completed parts.
 - **Filters:** Filter by `All`, `Remaining`, or `Completed`, by Color, or by Part ID / Name search.
 - **Offline-First Persistence:** Instant updates saved to `IndexedDB` (with `localStorage` settings) + `vite-plugin-pwa` service worker caching for app assets and part images.

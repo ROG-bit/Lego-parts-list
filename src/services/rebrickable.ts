@@ -129,7 +129,8 @@ export async function fetchSetFromRebrickable(
   const partMap = new Map<string, LegoPart>();
   const now = new Date().toISOString();
 
-  let nextUrl: string | null = `${API_BASE}/sets/${encodeURIComponent(setNum)}/parts/?page_size=1000`;
+  let nextUrl: string | null =
+    `${API_BASE}/sets/${encodeURIComponent(setNum)}/parts/?page_size=1000&inc_minifig_parts=1`;
   while (nextUrl) {
     const page: RebrickablePartsResponse = await rebrickableFetch<RebrickablePartsResponse>(
       nextUrl,
