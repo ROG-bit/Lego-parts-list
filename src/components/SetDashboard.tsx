@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Boxes,
   CloudDownload,
+  Download,
   FileUp,
   Loader2,
   Plus,
@@ -540,6 +541,18 @@ export function SetDashboard({
                         </button>
                       )}
                     </div>
+
+                    {isLikelySetNumber(set.setNum) && (
+                      <a
+                        href={`https://www.lego.com/en-us/service/buildinginstructions/${encodeURIComponent(set.setNum.split('-')[0])}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="touch-target inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-card-border bg-surface px-4 text-sm font-bold text-stud-dark transition hover:bg-canvas"
+                      >
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                        <span>Download Instructions</span>
+                      </a>
+                    )}
 
                     {isConfirming && hasWebhook && (
                       <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-brick-red/5 px-2.5 py-1.5 text-xs font-semibold text-brick-red">
