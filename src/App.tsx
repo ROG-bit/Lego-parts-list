@@ -29,12 +29,20 @@ import { ExportMissingModal } from './components/ExportMissingModal';
 import { PartZoomModal } from './components/PartZoomModal';
 import { ScanPartsModal } from './components/ScanPartsModal';
 import { SettingsModal } from './components/SettingsModal';
+import { RefreshInventoryModal } from './components/RefreshInventoryModal';
 
 interface UndoToastState {
   setId: string;
   partId: string;
   prevQty: number;
   label: string;
+}
+
+interface RefreshCandidate {
+  currentSet: LegoSet;
+  currentParts: LegoPart[];
+  refreshedSet: LegoSet;
+  refreshedParts: LegoPart[];
 }
 
 export default function App() {
@@ -54,6 +62,7 @@ export default function App() {
   const [syncState, setSyncState] = useState<CloudSyncState>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [refreshCandidate, setRefreshCandidate] = useState<RefreshCandidate | null>(null);
 
   const autoSyncTimerRef = useRef<number | null>(null);
   const undoTimerRef = useRef<number | null>(null);
@@ -293,7 +302,7 @@ export default function App() {
     setSyncState('idle');
   };
 
-  const upsertSetWithParts = async (set: LegoSet, parts: LegoPart[]) => {
+  const persistSetWithParts = async (set: LegoSet, parts: LegoPart[]) => {
     const deduplicatedParts = dedupeLegoParts(parts);
     await saveSet(set);
     await savePartsForSet(set.setNum, deduplicatedParts);
@@ -302,13 +311,50 @@ export default function App() {
     handleOpenSet(set.setNum);
   };
 
+  const stageOrPersistSetWithParts = async (set: LegoSet, parts: LegoPart[]) => {
+    const deduplicatedParts = dedupeLegoParts(parts);
+    const currentSet = sets.find((savedSet) => savedSet.setNum === set.setNum);
+    if (currentSet) {
+      setRefreshCandidate({
+        currentSet,
+        currentParts: partsBySet[currentSet.setNum] ?? [],
+        refreshedSet: set,
+        refreshedParts: deduplicatedParts,
+      });
+      return;
+    }
+
+    await persistSetWithParts(set, deduplicatedParts);
+  };
+
+  const handleConfirmInventoryRefresh = async (parts: LegoPart[]) => {
+    if (!refreshCandidate) return;
+    const { currentSet, refreshedSet } = refreshCandidate;
+    const updatedSet: LegoSet = {
+      ...refreshedSet,
+      createdAt: currentSet.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    const refreshedParts = parts.map((part) => ({
+      ...part,
+      setId: updatedSet.setNum,
+    }));
+
+    await saveSet(updatedSet);
+    await savePartsForSet(updatedSet.setNum, refreshedParts);
+    setSets((prev) => [updatedSet, ...prev.filter((savedSet) => savedSet.setNum !== updatedSet.setNum)]);
+    setPartsBySet((prev) => ({ ...prev, [updatedSet.setNum]: refreshedParts }));
+    setRefreshCandidate(null);
+    handleOpenSet(updatedSet.setNum);
+  };
+
   const handleAddSetByNumber = async (rawSetNum: string) => {
     const { set, parts } = await fetchSetFromRebrickable(
       rawSetNum,
       settings.rebrickableApiKey,
       settings.includeSpareParts,
     );
-    await upsertSetWithParts(set, parts);
+    await stageOrPersistSetWithParts(set, parts);
   };
 
   const handleSearchSets = useCallback(
@@ -319,12 +365,12 @@ export default function App() {
   const handleImportFile = async (file: File) => {
     const text = await file.text();
     const { set, parts } = parseCustomPartsFile(file.name, text);
-    await upsertSetWithParts(set, parts);
+    await stageOrPersistSetWithParts(set, parts);
   };
 
   const handleLoadSampleSet = async () => {
     const { set, parts } = createSampleSet();
-    await upsertSetWithParts(set, parts);
+    await stageOrPersistSetWithParts(set, parts);
   };
 
   const handleDeleteSet = async (setNum: string, deleteFromCloud = false) => {
@@ -736,6 +782,7 @@ export default function App() {
             <SetDashboard
               sets={setsWithProgress}
               onAddSetByNumber={handleAddSetByNumber}
+              onRefreshSet={handleAddSetByNumber}
               onSearchSets={handleSearchSets}
               onImportFile={handleImportFile}
               onLoadSampleSet={handleLoadSampleSet}
@@ -767,6 +814,17 @@ export default function App() {
       />
 
       <PartZoomModal part={zoomedPart} onClose={() => setZoomedPart(null)} />
+
+      {refreshCandidate && (
+        <RefreshInventoryModal
+          open
+          currentParts={refreshCandidate.currentParts}
+          refreshedSet={refreshCandidate.refreshedSet}
+          refreshedParts={refreshCandidate.refreshedParts}
+          onClose={() => setRefreshCandidate(null)}
+          onConfirm={handleConfirmInventoryRefresh}
+        />
+      )}
 
       {/* 5-Second Floating Undo Toast */}
       {undoToast && (

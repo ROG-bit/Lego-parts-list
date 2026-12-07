@@ -6,6 +6,7 @@ import {
   FileUp,
   Loader2,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   X,
@@ -22,6 +23,7 @@ export interface SetWithProgress {
 interface SetDashboardProps {
   sets: SetWithProgress[];
   onAddSetByNumber: (setNum: string) => Promise<void>;
+  onRefreshSet: (setNum: string) => Promise<void>;
   onSearchSets: (query: string) => Promise<RebrickableSetSearchResult[]>;
   onImportFile: (file: File) => Promise<void>;
   onLoadSampleSet: () => Promise<void>;
@@ -36,6 +38,7 @@ interface SetDashboardProps {
 export function SetDashboard({
   sets,
   onAddSetByNumber,
+  onRefreshSet,
   onSearchSets,
   onImportFile,
   onLoadSampleSet,
@@ -155,6 +158,20 @@ export function SetDashboard({
       setSetInput('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load set.');
+    } finally {
+      setAddingSetNum(null);
+      setLoading(false);
+    }
+  };
+
+  const handleRefreshSet = async (setNum: string) => {
+    setError(null);
+    setLoading(true);
+    setAddingSetNum(setNum);
+    try {
+      await onRefreshSet(setNum);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to refresh set inventory.');
     } finally {
       setAddingSetNum(null);
       setLoading(false);
@@ -466,6 +483,24 @@ export function SetDashboard({
                         <span>Open Checklist</span>
                         <ArrowRight className="h-4 w-4" aria-hidden="true" />
                       </button>
+
+                      {!isConfirming && hasApiKey && isLikelySetNumber(set.setNum) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRefreshSet(set.setNum)}
+                          disabled={loading}
+                          aria-label={`Refresh inventory for set ${set.setNum}`}
+                          title="Refresh inventory"
+                          className="touch-target inline-flex h-11 items-center gap-1.5 rounded-xl border border-card-border bg-surface px-3 text-xs font-bold text-stud-dark transition hover:bg-canvas disabled:opacity-50"
+                        >
+                          {addingSetNum === set.setNum ? (
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                          )}
+                          <span className="hidden sm:inline">Refresh</span>
+                        </button>
+                      )}
 
                       {isConfirming ? (
                         <div className="flex items-center gap-1.5">
